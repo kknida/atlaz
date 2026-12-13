@@ -5,10 +5,12 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Atlaz.Core.Interfaces;
 using Atlaz.Core.Models;
+using Atlaz.Infrastructure.Notification;
 using Atlaz.Infrastructure.Sap;
 using Atlaz.Infrastructure.Stream2;
 using Atlaz.Infrastructure.Transfer;
 using Atlaz.Infrastructure.Validation;
+using Atlaz.Infrastructure.Watchdog;
 
 namespace Atlaz.UI.ViewModels;
 
@@ -20,6 +22,8 @@ public partial class MainViewModel : ObservableObject
     private readonly ITransferService _sftpTransferService;
     private readonly ITransferService _ftpTransferService;
     private readonly IStream2AutomationService _stream2AutomationService;
+    private readonly ITelegramNotificationService _telegramService;
+    private readonly IWatchdogService _watchdogService;
     private readonly string _configFilePath;
 
     [ObservableProperty]
@@ -62,6 +66,12 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty]
     private Stream2Config _stream2Config = new();
 
+    [ObservableProperty]
+    private TelegramConfig _telegramConfig = new();
+
+    [ObservableProperty]
+    private string _watchdogStatusText = "Watchdog Eksternal: Belum aktif";
+
     /// <summary>
     /// Kontrol penampil tombol-tombol uji coba (Tahap 1-3, Tahap 4, dan Stream2).
     /// Dapat disembunyikan (false) saat aplikasi sudah masuk tahap produksi stabil.
@@ -73,7 +83,10 @@ public partial class MainViewModel : ObservableObject
     public ObservableCollection<ExecutionHistoryItem> ExecutionHistory { get; } = new();
 
     private readonly System.Windows.Threading.DispatcherTimer _schedulerTimer;
+    private readonly System.Windows.Threading.DispatcherTimer _healthMonitorTimer;
     private DateTime _lastTriggerDate = DateTime.MinValue;
+    private DateTime? _networkDownSince = null;
+    private DateTime _lastSapAlertTime = DateTime.MinValue;
 
     public MainViewModel()
     {
@@ -83,6 +96,8 @@ public partial class MainViewModel : ObservableObject
         _sftpTransferService = new SftpTransferService();
         _ftpTransferService = new FtpTransferService();
         _stream2AutomationService = new Stream2AutomationService();
+        _telegramService = new TelegramNotificationService();
+        _watchdogService = new WatchdogService();
 
         var appData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Atlaz");
         Directory.CreateDirectory(appData);
@@ -106,6 +121,16 @@ public partial class MainViewModel : ObservableObject
         _schedulerTimer.Tick += OnSchedulerTick;
         _schedulerTimer.Start();
         UpdateNextScheduleTimeDisplay();
+
+        // Inisialisasi health monitor timer (cek SAP & jaringan setiap 60 detik)
+        _healthMonitorTimer = new System.Windows.Threading.DispatcherTimer
+        {
+            Interval = TimeSpan.FromSeconds(60)
+        };
+        _healthMonitorTimer.Tick += OnHealthMonitorTick;
+        _healthMonitorTimer.Start();
+
+        RefreshWatchdogStatus();
     }
 
     [RelayCommand]
@@ -837,6 +862,171 @@ public partial class MainViewModel : ObservableObject
             Status = CurrentStatus,
             Message = StatusMessage
         });
+
+        // Kirim Notifikasi Telegram jika aktif
+        if (TelegramConfig.IsEnabled && TelegramConfig.NotifyOnUploadSuccess)
+        {
+            var icon = CurrentStatus == BotStatus.Success ? "✅" : (CurrentStatus == BotStatus.Warning ? "⚠️" : "❌");
+            var tgMsg = $"{icon} <b>[ATLAZ SYNC REPORT]</b>\n" +
+                        $"PC: <code>{Environment.MachineName}</code>\n" +
+                        $"Waktu: {DateTime.Now:dd/MM/yyyy HH:mm:ss} WIB\n" +
+                        $"Status: <b>{CurrentStatus}</b>\n" +
+                        $"Detail: {System.Net.WebUtility.HtmlEncode(StatusMessage)}";
+            _ = _telegramService.SendMessageAsync(TelegramConfig, tgMsg);
+        }
+    }
+
+    [RelayCommand]
+    public async Task TestTelegramAsync()
+    {
+        if (string.IsNullOrWhiteSpace(TelegramConfig.BotToken) || string.IsNullOrWhiteSpace(TelegramConfig.ChatId))
+        {
+            StatusMessage = "Isi Bot Token dan Chat ID Telegram terlebih dahulu!";
+            return;
+        }
+
+        var prevEnabled = TelegramConfig.IsEnabled;
+        TelegramConfig.IsEnabled = true;
+
+        var msg = $"🤖 <b>[TES KONEKSI ATLAZ BOT]</b>\n" +
+                  $"PC Server: <code>{Environment.MachineName}</code>\n" +
+                  $"Waktu: {DateTime.Now:dd/MM/yyyy HH:mm:ss} WIB\n" +
+                  $"Status: Koneksi Bot Telegram <b>BERHASIL</b> terhubung!";
+
+        var res = await _telegramService.SendMessageAsync(TelegramConfig, msg, queueIfOffline: false);
+        TelegramConfig.IsEnabled = prevEnabled || res.Success;
+        StatusMessage = res.Success ? $"Tes Telegram SUKSES: {res.Message}" : $"Tes Telegram GAGAL: {res.Message}";
+    }
+
+    [RelayCommand]
+    public void InstallWatchdog()
+    {
+        SaveSettings();
+        var exePath = Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "Atlaz.UI.exe");
+        var res = _watchdogService.InstallOrUpdateExternalWatchdog(TelegramConfig, exePath, _configFilePath);
+        StatusMessage = res.Message;
+        RefreshWatchdogStatus();
+
+        if (res.Success && TelegramConfig.IsEnabled)
+        {
+            _ = _telegramService.SendMessageAsync(
+                TelegramConfig,
+                $"🛡️ <b>[WATCHDOG AKTIF]</b>\nPC: <code>{Environment.MachineName}</code>\nWatchdog otomatis memantau <b>Atlaz</b>, <b>SAP GUI</b>, &amp; <b>Jaringan</b> setiap {Math.Max(1, TelegramConfig.MonitorIntervalMinutes)} menit.");
+        }
+    }
+
+    [RelayCommand]
+    public void UninstallWatchdog()
+    {
+        var res = _watchdogService.UninstallExternalWatchdog();
+        StatusMessage = res.Message;
+        RefreshWatchdogStatus();
+    }
+
+    private void RefreshWatchdogStatus()
+    {
+        WatchdogStatusText = _watchdogService.IsExternalWatchdogInstalled()
+            ? $"Watchdog Eksternal: AKTIF (cek tiap {Math.Max(1, TelegramConfig.MonitorIntervalMinutes)} menit)"
+            : "Watchdog Eksternal: Belum aktif";
+    }
+
+    private async void OnHealthMonitorTick(object? sender, EventArgs e)
+    {
+        try
+        {
+            // 1. Cek Jaringan
+            var netOk = await _watchdogService.IsNetworkAvailableAsync();
+            if (!netOk)
+            {
+                if (_networkDownSince == null)
+                {
+                    _networkDownSince = DateTime.Now;
+                    StatusMessage = $"⚠️ Jaringan terdeteksi PUTUS pada {_networkDownSince:HH:mm:ss} WIB.";
+                    ExecutionHistory.Insert(0, new ExecutionHistoryItem
+                    {
+                        Timestamp = DateTime.Now,
+                        Step = "Health Monitor (Jaringan)",
+                        FileName = "-",
+                        RecordCount = 0,
+                        Status = BotStatus.Error,
+                        Message = "Koneksi jaringan/internet terputus."
+                    });
+                }
+            }
+            else
+            {
+                if (_networkDownSince != null)
+                {
+                    var downSince = _networkDownSince.Value;
+                    _networkDownSince = null;
+                    if (TelegramConfig.IsEnabled && TelegramConfig.NotifyOnAppClosedOrNetworkDown)
+                    {
+                        await _telegramService.FlushQueuedMessagesAsync(TelegramConfig);
+                        await _telegramService.SendMessageAsync(
+                            TelegramConfig,
+                            $"🌐 <b>[INFO JARINGAN PULIH]</b>\nPC: <code>{Environment.MachineName}</code>\nTerputus sejak: <b>{downSince:dd/MM/yyyy HH:mm:ss}</b>\nPulih kembali: <b>{DateTime.Now:dd/MM/yyyy HH:mm:ss} WIB</b>",
+                            queueIfOffline: false);
+                    }
+                }
+                else if (TelegramConfig.IsEnabled)
+                {
+                    await _telegramService.FlushQueuedMessagesAsync(TelegramConfig);
+                }
+            }
+
+            // 2. Cek SAP GUI jika AutoReopenSap aktif (cooldown alert 5 menit agar tidak spam)
+            if (TelegramConfig.AutoReopenSap && !_watchdogService.IsSapRunning())
+            {
+                if ((DateTime.Now - _lastSapAlertTime).TotalMinutes >= 5)
+                {
+                    _lastSapAlertTime = DateTime.Now;
+                    var launchRes = _watchdogService.TryLaunchSap(TelegramConfig.SapExecutablePath);
+                    ExecutionHistory.Insert(0, new ExecutionHistoryItem
+                    {
+                        Timestamp = DateTime.Now,
+                        Step = "Health Monitor (SAP GUI)",
+                        FileName = "-",
+                        RecordCount = 0,
+                        Status = launchRes.Success ? BotStatus.Warning : BotStatus.Error,
+                        Message = $"SAP GUI terdeteksi tertutup. {launchRes.Message}"
+                    });
+
+                    if (TelegramConfig.IsEnabled && TelegramConfig.NotifyOnAppClosedOrNetworkDown)
+                    {
+                        await _telegramService.SendMessageAsync(
+                            TelegramConfig,
+                            $"⚠️ <b>[ALERT SAP GUI TERTUTUP]</b>\nPC: <code>{Environment.MachineName}</code>\nWaktu: {DateTime.Now:dd/MM/yyyy HH:mm:ss} WIB\nTindakan Bot: {System.Net.WebUtility.HtmlEncode(launchRes.Message)}");
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Abaikan error background monitor agar tidak mengganggu UI
+        }
+    }
+
+    public void NotifyAppClosing()
+    {
+        try
+        {
+            if (TelegramConfig.IsEnabled && TelegramConfig.NotifyOnAppClosedOrNetworkDown)
+            {
+                var msg = $"🚨 <b>[ALERT ATLAZ DITUTUP]</b>\n" +
+                          $"PC: <code>{Environment.MachineName}</code>\n" +
+                          $"Waktu: {DateTime.Now:dd/MM/yyyy HH:mm:ss} WIB\n" +
+                          $"Aplikasi <b>Atlaz.UI</b> baru saja ditutup. " +
+                          (TelegramConfig.AutoReopenAtlazWatchdog ? "Watchdog akan otomatis membuka ulang jika aktif." : "");
+
+                // Tunggu maksimal 3 detik agar pesan sempat terkirim sebelum proses berakhir
+                _telegramService.SendMessageAsync(TelegramConfig, msg, queueIfOffline: false)
+                    .Wait(TimeSpan.FromSeconds(3));
+            }
+        }
+        catch
+        {
+            // Abaikan error saat shutdown
+        }
     }
 
     [RelayCommand]
@@ -850,6 +1040,7 @@ public partial class MainViewModel : ObservableObject
                 SapConfig,
                 DarsanaConfig,
                 Stream2Config,
+                TelegramConfig,
                 IsTestControlsVisible
             };
 
@@ -975,6 +1166,12 @@ public partial class MainViewModel : ObservableObject
                 {
                     var loadedSt = JsonSerializer.Deserialize<Stream2Config>(stElem.GetRawText());
                     if (loadedSt != null) Stream2Config = loadedSt;
+                }
+
+                if (root.TryGetProperty("TelegramConfig", out var tgElem))
+                {
+                    var loadedTg = JsonSerializer.Deserialize<TelegramConfig>(tgElem.GetRawText());
+                    if (loadedTg != null) TelegramConfig = loadedTg;
                 }
 
                 if (root.TryGetProperty("IsTestControlsVisible", out var testElem))

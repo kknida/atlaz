@@ -565,6 +565,87 @@
                             </StackPanel>
                         </StackPanel>
                     </Border>
+
+                    <!-- Pengaturan Notifikasi Bot Telegram & Watchdog Auto-Reopen -->
+                    <Border Style="{StaticResource CardPanel}" Margin="0,16,0,0">
+                        <StackPanel>
+                            <TextBlock Text="🤖 Notifikasi Bot Telegram &amp; Watchdog Auto-Recovery" FontSize="15" FontWeight="Bold" Foreground="#0F172A" Margin="0,0,0,4"/>
+                            <TextBlock Text="Kirim laporan otomatis ke Telegram saat upload berhasil, jaringan putus, atau aplikasi SAP/Atlaz tertutup — serta otomatis membuka ulang SAP &amp; Atlaz."
+                                       FontSize="12" Foreground="#64748B" TextWrapping="Wrap" Margin="0,0,0,12"/>
+
+                            <CheckBox Content="Aktifkan Notifikasi Bot Telegram"
+                                      IsChecked="{Binding TelegramConfig.IsEnabled, Mode=TwoWay}"
+                                      FontSize="13" FontWeight="Bold" Foreground="#0369A1" Margin="0,0,0,10"/>
+
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="2*"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                                    <TextBlock Text="Telegram Bot Token (dari @BotFather):" FontSize="12" FontWeight="SemiBold" Foreground="#334155" Margin="0,0,0,4"/>
+                                    <TextBox Text="{Binding TelegramConfig.BotToken, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" ToolTip="Contoh: 123456789:AAHxxxxxxxxxxxxxxxxxxxxxxxxxxx"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Margin="8,0,0,0">
+                                    <TextBlock Text="Telegram Chat ID / Group ID:" FontSize="12" FontWeight="SemiBold" Foreground="#334155" Margin="0,0,0,4"/>
+                                    <TextBox Text="{Binding TelegramConfig.ChatId, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" ToolTip="Contoh: 987654321 atau -100xxxxxxxxxx"/>
+                                </StackPanel>
+                            </Grid>
+
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                <CheckBox Content="Notif saat upload berhasil/gagal" IsChecked="{Binding TelegramConfig.NotifyOnUploadSuccess, Mode=TwoWay}" Margin="0,0,16,0" FontSize="12.5"/>
+                                <CheckBox Content="Alert saat SAP/Atlaz tertutup atau jaringan putus" IsChecked="{Binding TelegramConfig.NotifyOnAppClosedOrNetworkDown, Mode=TwoWay}" FontSize="12.5"/>
+                            </StackPanel>
+
+                            <Border Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="6" Padding="12" Margin="0,4,0,12">
+                                <StackPanel>
+                                    <TextBlock Text="🛡️ Auto-Reopen &amp; Watchdog Windows" FontSize="13" FontWeight="Bold" Foreground="#0F172A" Margin="0,0,0,6"/>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                        <CheckBox Content="Otomatis buka ulang SAP GUI jika tertutup" IsChecked="{Binding TelegramConfig.AutoReopenSap, Mode=TwoWay}" Margin="0,0,16,0" FontSize="12.5"/>
+                                        <CheckBox Content="Otomatis buka ulang Atlaz jika tertutup (Watchdog)" IsChecked="{Binding TelegramConfig.AutoReopenAtlazWatchdog, Mode=TwoWay}" FontSize="12.5"/>
+                                    </StackPanel>
+                                    <Grid Margin="0,0,0,8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="3*"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                                            <TextBlock Text="Path Executable SAP Logon (saplogon.exe):" FontSize="11.5" Foreground="#475569" Margin="0,0,0,3"/>
+                                            <TextBox Text="{Binding TelegramConfig.SapExecutablePath, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1" Margin="8,0,0,0">
+                                            <TextBlock Text="Interval Cek (Menit):" FontSize="11.5" Foreground="#475569" Margin="0,0,0,3"/>
+                                            <TextBox Text="{Binding TelegramConfig.MonitorIntervalMinutes, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                        </StackPanel>
+                                    </Grid>
+                                    <TextBlock Text="{Binding WatchdogStatusText}" FontSize="12" FontWeight="SemiBold" Foreground="#0F766E" Margin="0,2,0,0"/>
+                                </StackPanel>
+                            </Border>
+
+                            <StackPanel Orientation="Horizontal">
+                                <Button Content="💾  Simpan Konfigurasi"
+                                        Command="{Binding SaveSettingsCommand}"
+                                        Background="#0284C7" Foreground="#FFFFFF"
+                                        FontWeight="Bold" FontSize="12.5"
+                                        Padding="14,9" Margin="0,0,8,0" BorderThickness="0" Cursor="Hand"/>
+                                <Button Content="📨  Tes Kirim Telegram"
+                                        Command="{Binding TestTelegramCommand}"
+                                        Background="#0EA5E9" Foreground="#FFFFFF"
+                                        FontWeight="SemiBold" FontSize="12.5"
+                                        Padding="14,9" Margin="0,0,8,0" BorderThickness="0" Cursor="Hand"/>
+                                <Button Content="🛡️  Aktifkan Watchdog Windows"
+                                        Command="{Binding InstallWatchdogCommand}"
+                                        Background="#059669" Foreground="#FFFFFF"
+                                        FontWeight="SemiBold" FontSize="12.5"
+                                        Padding="14,9" Margin="0,0,8,0" BorderThickness="0" Cursor="Hand"/>
+                                <Button Content="⏹  Nonaktifkan Watchdog"
+                                        Command="{Binding UninstallWatchdogCommand}"
+                                        Background="#DC2626" Foreground="#FFFFFF"
+                                        FontWeight="SemiBold" FontSize="12.5"
+                                        Padding="14,9" BorderThickness="0" Cursor="Hand"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
             </ScrollViewer>
 

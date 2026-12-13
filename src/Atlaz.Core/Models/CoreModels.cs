@@ -176,6 +176,36 @@ public partial class Stream2Config : ObservableObject
     private bool _downloadMovement = true;
 }
 
+public partial class TelegramConfig : ObservableObject
+{
+    [ObservableProperty]
+    private bool _isEnabled = false;
+
+    [ObservableProperty]
+    private string _botToken = string.Empty;
+
+    [ObservableProperty]
+    private string _chatId = string.Empty;
+
+    [ObservableProperty]
+    private bool _notifyOnUploadSuccess = true;
+
+    [ObservableProperty]
+    private bool _notifyOnAppClosedOrNetworkDown = true;
+
+    [ObservableProperty]
+    private bool _autoReopenSap = true;
+
+    [ObservableProperty]
+    private bool _autoReopenAtlazWatchdog = true;
+
+    [ObservableProperty]
+    private int _monitorIntervalMinutes = 2;
+
+    [ObservableProperty]
+    private string _sapExecutablePath = @"C:\Program Files (x86)\SAP\FrontEnd\SAPgui\saplogon.exe";
+}
+
 /// <summary>
 /// Representasi 1 baris tabel budget_realisasi di database Web Darsana.
 /// </summary>
