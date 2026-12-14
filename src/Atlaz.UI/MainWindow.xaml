@@ -5,7 +5,7 @@
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:vm="clr-namespace:Atlaz.UI.ViewModels"
         mc:Ignorable="d"
-        Title="Atlaz" 
+        Title="Darbot - Darsono Robot" 
         Height="700" Width="1060" 
         WindowStartupLocation="CenterScreen"
         Background="#F1F5F9"
@@ -81,8 +81,8 @@
             <DockPanel LastChildFill="True">
                 <!-- App Title / Logo -->
                 <StackPanel DockPanel.Dock="Top" Margin="20,24,20,30">
-                    <TextBlock Text="ATLAZ" FontSize="26" FontWeight="Bold" Foreground="#38BDF8"/>
-                    <TextBlock Text="Desktop Automation Engine" FontSize="11" Foreground="#94A3B8" Margin="0,4,0,0"/>
+                    <TextBlock Text="DARBOT" FontSize="26" FontWeight="Bold" Foreground="#38BDF8"/>
+                    <TextBlock Text="Darsono Robot" FontSize="11" Foreground="#94A3B8" Margin="0,4,0,0"/>
                 </StackPanel>
 
                 <!-- Footer Status -->
@@ -124,7 +124,7 @@
                 </ScrollViewer.Style>
 
                 <StackPanel>
-                    <TextBlock Text="Dashboard Kontrol Atlaz" FontSize="22" FontWeight="Bold" Foreground="#0F172A" Margin="0,0,0,16"/>
+                    <TextBlock Text="Dashboard Kontrol Darbot" FontSize="22" FontWeight="Bold" Foreground="#0F172A" Margin="0,0,0,16"/>
 
                     <!-- Action Banner: UJI COBA RUN MANUAL -->
                     <Border Background="#E0F2FE" BorderBrush="#7DD3FC" BorderThickness="1.5" CornerRadius="8" Padding="20" Margin="0,0,0,16">
