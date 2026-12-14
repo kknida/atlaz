@@ -17,4 +17,14 @@ public interface ITelegramNotificationService
     /// Kirim pesan-pesan yang sempat tertunda di antrean saat jaringan putus.
     /// </summary>
     Task FlushQueuedMessagesAsync(TelegramConfig config, CancellationToken ct = default);
+
+    /// <summary>
+    /// Cek perintah masuk dari Telegram (getUpdates) yang hanya berasal dari ChatId resmi.
+    /// </summary>
+    Task<List<string>> PollAuthorizedCommandsAsync(TelegramConfig config, CancellationToken ct = default);
+
+    /// <summary>
+    /// Kirim Magic Packet Wake-on-LAN (UDP Broadcast Port 9) ke MAC Address target.
+    /// </summary>
+    (bool Success, string Message) SendWakeOnLan(string macAddress);
 }

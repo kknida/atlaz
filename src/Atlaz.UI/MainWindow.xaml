@@ -622,6 +622,17 @@
                                 </StackPanel>
                             </Border>
 
+                            <Border Background="#F0F9FF" BorderBrush="#BAE6FD" BorderThickness="1" CornerRadius="6" Padding="12" Margin="0,0,0,12">
+                                <StackPanel>
+                                    <TextBlock Text="⚡ Perintah Jarak Jauh via Telegram (Wake-on-LAN &amp; Remote Sync)" FontSize="13" FontWeight="Bold" Foreground="#0369A1" Margin="0,0,0,6"/>
+                                    <CheckBox Content="Aktifkan perintah Telegram (/wake, /nyalakan, /status, /sync, /help)"
+                                              IsChecked="{Binding TelegramConfig.EnableRemoteCommands, Mode=TwoWay}"
+                                              FontSize="12.5" Margin="0,0,0,8"/>
+                                    <TextBlock Text="Target MAC Address Komputer (Wake-on-LAN UDP Port 9):" FontSize="11.5" Foreground="#475569" Margin="0,0,0,3"/>
+                                    <TextBox Text="{Binding TelegramConfig.WakeOnLanMacAddress, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" ToolTip="Contoh: 60-02-92-61-B8-E5"/>
+                                </StackPanel>
+                            </Border>
+
                             <StackPanel Orientation="Horizontal">
                                 <Button Content="💾  Simpan Konfigurasi"
                                         Command="{Binding SaveSettingsCommand}"

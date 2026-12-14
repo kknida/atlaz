@@ -204,6 +204,12 @@ public partial class TelegramConfig : ObservableObject
 
     [ObservableProperty]
     private string _sapExecutablePath = @"C:\Program Files (x86)\SAP\FrontEnd\SAPgui\saplogon.exe";
+
+    [ObservableProperty]
+    private bool _enableRemoteCommands = true;
+
+    [ObservableProperty]
+    private string _wakeOnLanMacAddress = "60-02-92-61-B8-E5";
 }
 
 /// <summary>

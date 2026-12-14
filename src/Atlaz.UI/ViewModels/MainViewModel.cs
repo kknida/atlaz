@@ -87,6 +87,8 @@ public partial class MainViewModel : ObservableObject
 
     private readonly System.Windows.Threading.DispatcherTimer _schedulerTimer;
     private readonly System.Windows.Threading.DispatcherTimer _healthMonitorTimer;
+    private readonly System.Windows.Threading.DispatcherTimer _telegramCommandTimer;
+    private bool _isPollingTelegram = false;
     private DateTime _lastTriggerDate = DateTime.MinValue;
     private DateTime? _networkDownSince = null;
     private DateTime _lastSapAlertTime = DateTime.MinValue;
@@ -132,6 +134,14 @@ public partial class MainViewModel : ObservableObject
         };
         _healthMonitorTimer.Tick += OnHealthMonitorTick;
         _healthMonitorTimer.Start();
+
+        // Inisialisasi polling perintah Telegram jarak jauh (cek setiap 5 detik)
+        _telegramCommandTimer = new System.Windows.Threading.DispatcherTimer
+        {
+            Interval = TimeSpan.FromSeconds(5)
+        };
+        _telegramCommandTimer.Tick += OnTelegramCommandPollTick;
+        _telegramCommandTimer.Start();
 
         RefreshWatchdogStatus();
     }
@@ -934,6 +944,99 @@ public partial class MainViewModel : ObservableObject
         var res = _watchdogService.UninstallExternalWatchdog();
         StatusMessage = res.Message;
         RefreshWatchdogStatus();
+    }
+
+    private async void OnTelegramCommandPollTick(object? sender, EventArgs e)
+    {
+        if (_isPollingTelegram || !TelegramConfig.IsEnabled || !TelegramConfig.EnableRemoteCommands)
+            return;
+
+        _isPollingTelegram = true;
+        try
+        {
+            var commands = await _telegramService.PollAuthorizedCommandsAsync(TelegramConfig);
+            foreach (var rawCmd in commands)
+            {
+                await HandleTelegramCommandAsync(rawCmd);
+            }
+        }
+        catch
+        {
+            // Abaikan error polling sementara
+        }
+        finally
+        {
+            _isPollingTelegram = false;
+        }
+    }
+
+    private async Task HandleTelegramCommandAsync(string rawCmd)
+    {
+        var parts = rawCmd.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length == 0) return;
+
+        var cmd = parts[0].ToLowerInvariant().Split('@')[0]; // dukung format /wake@namabot
+
+        if (cmd is "/wake" or "/wol" or "/nyalakan")
+        {
+            var targetMac = parts.Length > 1 ? parts[1].Trim() : TelegramConfig.WakeOnLanMacAddress;
+            var res = _telegramService.SendWakeOnLan(targetMac);
+
+            ExecutionHistory.Insert(0, new ExecutionHistoryItem
+            {
+                Timestamp = DateTime.Now,
+                Step = "Telegram Remote (Wake-on-LAN)",
+                FileName = targetMac,
+                RecordCount = res.Success ? 1 : 0,
+                Status = res.Success ? BotStatus.Success : BotStatus.Error,
+                Message = res.Message
+            });
+
+            var icon = res.Success ? "⚡" : "❌";
+            await _telegramService.SendMessageAsync(
+                TelegramConfig,
+                $"{icon} <b>[WAKE-ON-LAN]</b>\n" +
+                $"Pengirim (Server): <code>{Environment.MachineName}</code>\n" +
+                $"Target MAC: <code>{System.Net.WebUtility.HtmlEncode(targetMac)}</code>\n" +
+                $"Hasil: {System.Net.WebUtility.HtmlEncode(res.Message)}",
+                queueIfOffline: false);
+        }
+        else if (cmd is "/status")
+        {
+            var sapRunning = _watchdogService.IsSapRunning();
+            await _telegramService.SendMessageAsync(
+                TelegramConfig,
+                $"📊 <b>[STATUS DARBOT]</b>\n" +
+                $"PC Server: <code>{Environment.MachineName}</code>\n" +
+                $"Status Bot: <b>{CurrentStatus}</b>\n" +
+                $"SAP GUI: {(sapRunning ? "✅ Aktif" : "⚠️ Tertutup")}\n" +
+                $"Run Terakhir: {LastRunTime}\n" +
+                $"Jadwal Berikutnya: {NextScheduleTime}",
+                queueIfOffline: false);
+        }
+        else if (cmd is "/sync" or "/run")
+        {
+            if (IsRunning)
+            {
+                await _telegramService.SendMessageAsync(TelegramConfig, "⏳ Darbot sedang menjalankan sinkronisasi. Mohon tunggu selesai.", queueIfOffline: false);
+            }
+            else
+            {
+                await _telegramService.SendMessageAsync(TelegramConfig, "🚀 Perintah <b>/sync</b> diterima! Menjalankan sinkronisasi penuh (SAP + Stream2 ➔ Hosting)...", queueIfOffline: false);
+                _ = RunManualSyncAsync();
+            }
+        }
+        else if (cmd is "/help" or "/start")
+        {
+            await _telegramService.SendMessageAsync(
+                TelegramConfig,
+                $"🤖 <b>[PERINTAH DARBOT - DARSONO ROBOT]</b>\n" +
+                $"• <code>/wake</code> — Nyalakan PC target via Wake-on-LAN (MAC default: <code>{TelegramConfig.WakeOnLanMacAddress}</code>)\n" +
+                $"• <code>/wake AA-BB-CC-DD-EE-FF</code> — Nyalakan PC dengan MAC tertentu\n" +
+                $"• <code>/status</code> — Cek status Darbot &amp; SAP GUI\n" +
+                $"• <code>/sync</code> — Jalankan sinkronisasi penuh sekarang",
+                queueIfOffline: false);
+        }
     }
 
     private void RefreshWatchdogStatus()

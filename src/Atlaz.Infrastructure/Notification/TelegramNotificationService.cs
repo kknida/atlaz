@@ -1,4 +1,6 @@
+using System.Net;
 using System.Net.Http.Json;
+using System.Net.Sockets;
 using System.Text.Json;
 using Atlaz.Core.Interfaces;
 using Atlaz.Core.Models;
@@ -14,6 +16,8 @@ public class TelegramNotificationService : ITelegramNotificationService
 
     private readonly string _queueFilePath;
     private readonly SemaphoreSlim _queueLock = new(1, 1);
+    private long _lastUpdateId = 0;
+    private bool _isFirstPoll = true;
 
     public TelegramNotificationService()
     {
@@ -149,6 +153,118 @@ public class TelegramNotificationService : ITelegramNotificationService
         finally
         {
             _queueLock.Release();
+        }
+    }
+
+    public async Task<List<string>> PollAuthorizedCommandsAsync(TelegramConfig config, CancellationToken ct = default)
+    {
+        var commands = new List<string>();
+        if (config == null || !config.IsEnabled || !config.EnableRemoteCommands)
+        {
+            return commands;
+        }
+
+        var token = config.BotToken?.Trim();
+        var allowedChatId = config.ChatId?.Trim();
+        if (string.IsNullOrWhiteSpace(token) || string.IsNullOrWhiteSpace(allowedChatId))
+        {
+            return commands;
+        }
+
+        try
+        {
+            var offsetParam = _lastUpdateId > 0 ? $"?offset={_lastUpdateId + 1}&timeout=2" : "?timeout=1";
+            var url = $"https://api.telegram.org/bot{token}/getUpdates{offsetParam}";
+
+            using var response = await _httpClient.GetAsync(url, ct);
+            if (!response.IsSuccessStatusCode) return commands;
+
+            var json = await response.Content.ReadAsStringAsync(ct);
+            using var doc = JsonDocument.Parse(json);
+            if (!doc.RootElement.TryGetProperty("ok", out var okElem) || !okElem.GetBoolean())
+                return commands;
+
+            if (!doc.RootElement.TryGetProperty("result", out var results) || results.ValueKind != JsonValueKind.Array)
+                return commands;
+
+            foreach (var item in results.EnumerateArray())
+            {
+                if (item.TryGetProperty("update_id", out var uidElem))
+                {
+                    var uid = uidElem.GetInt64();
+                    if (uid > _lastUpdateId) _lastUpdateId = uid;
+                }
+
+                // Pada poll pertama saat aplikasi baru dibuka, lewati pesan lama agar tidak mengeksekusi perintah lampau
+                if (_isFirstPoll) continue;
+
+                if (!item.TryGetProperty("message", out var msgElem)) continue;
+                if (!msgElem.TryGetProperty("chat", out var chatElem)) continue;
+                if (!chatElem.TryGetProperty("id", out var chatIdElem)) continue;
+
+                var incomingChatId = chatIdElem.ToString().Trim();
+                if (!string.Equals(incomingChatId, allowedChatId, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                if (msgElem.TryGetProperty("text", out var textElem))
+                {
+                    var text = textElem.GetString()?.Trim();
+                    if (!string.IsNullOrWhiteSpace(text) && text.StartsWith("/"))
+                    {
+                        commands.Add(text);
+                    }
+                }
+            }
+
+            _isFirstPoll = false;
+        }
+        catch
+        {
+            // Abaikan error sementara saat polling
+        }
+
+        return commands;
+    }
+
+    public (bool Success, string Message) SendWakeOnLan(string macAddress)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(macAddress))
+            {
+                return (false, "MAC Address target Wake-on-LAN masih kosong.");
+            }
+
+            var parts = macAddress.Trim().Split(new[] { ':', '-' }, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length != 6)
+            {
+                return (false, $"Format MAC Address tidak valid: {macAddress} (harus 6 pasang hex, contoh: 60-02-92-61-B8-E5).");
+            }
+
+            var macBytes = parts.Select(p => Convert.ToByte(p, 16)).ToArray();
+
+            // Bangun Magic Packet: 6 byte 0xFF + 16 kali pengulangan 6-byte MAC Address (total 102 byte)
+            var magicPacket = new byte[6 + 16 * 6];
+            for (int i = 0; i < 6; i++)
+            {
+                magicPacket[i] = 0xFF;
+            }
+            for (int i = 1; i <= 16; i++)
+            {
+                Buffer.BlockCopy(macBytes, 0, magicPacket, i * 6, 6);
+            }
+
+            using var udpClient = new UdpClient();
+            udpClient.EnableBroadcast = true;
+            udpClient.Connect(IPAddress.Broadcast, 9);
+            var sent = udpClient.Send(magicPacket, magicPacket.Length);
+            udpClient.Close();
+
+            return (true, $"Magic Packet Wake-on-LAN ({sent} bytes) berhasil dikirim ke MAC {macAddress.Trim()} via UDP Broadcast Port 9.");
+        }
+        catch (Exception ex)
+        {
+            return (false, $"Gagal mengirim Wake-on-LAN ke {macAddress}: {ex.Message}");
         }
     }
 }
