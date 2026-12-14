@@ -62,6 +62,43 @@ public class WatchdogService : IWatchdogService
         }
     }
 
+    public (bool Success, string Message) TryCloseSap()
+    {
+        try
+        {
+            var procs = Process.GetProcessesByName("saplogon")
+                .Concat(Process.GetProcessesByName("saplgpad"))
+                .ToList();
+
+            if (procs.Count == 0)
+            {
+                return (true, "SAP GUI sudah dalam keadaan tertutup.");
+            }
+
+            foreach (var p in procs)
+            {
+                try
+                {
+                    if (!p.CloseMainWindow())
+                    {
+                        p.Kill();
+                    }
+                    else if (!p.WaitForExit(3000))
+                    {
+                        p.Kill();
+                    }
+                }
+                catch { }
+            }
+
+            return (true, $"Berhasil menutup {procs.Count} proses SAP GUI agar RAM server tetap hemat.");
+        }
+        catch (Exception ex)
+        {
+            return (false, $"Gagal menutup SAP GUI: {ex.Message}");
+        }
+    }
+
     public async Task<bool> IsNetworkAvailableAsync(string? targetHost = null, CancellationToken ct = default)
     {
         if (!NetworkInterface.GetIsNetworkAvailable())
@@ -195,29 +232,14 @@ if (-not $netOk) {{
     }}
 }}
 
-# 2. Cek apakah Atlaz.UI sedang berjalan
+# 2. Cek apakah Darbot (Atlaz.UI) sedang berjalan
 $atlazProc = Get-Process -Name 'Atlaz.UI' -ErrorAction SilentlyContinue
 if (-not $atlazProc -and $tg.AutoReopenAtlazWatchdog) {{
     if ($tg.NotifyOnAppClosedOrNetworkDown) {{
-        Send-TgAlert ""🚨 <b>[ALERT ATLAZ TERTUTUP]</b>`nPC: <code>$pcName</code>`nWaktu: $nowStr`nAplikasi <b>Atlaz.UI</b> terdeteksi tertutup/crash. Watchdog sedang membuka ulang aplikasi secara otomatis...""
+        Send-TgAlert ""🚨 <b>[ALERT DARBOT TERTUTUP]</b>`nPC: <code>$pcName</code>`nWaktu: $nowStr`nAplikasi <b>Darbot</b> terdeteksi tertutup/crash. Watchdog sedang membuka ulang aplikasi secara otomatis...""
     }}
     if (Test-Path $atlazExe) {{
         Start-Process -FilePath $atlazExe
-    }}
-}}
-
-# 3. Cek apakah SAP GUI sedang berjalan
-$sapProc = Get-Process -Name 'saplogon','saplgpad' -ErrorAction SilentlyContinue
-if (-not $sapProc -and $tg.AutoReopenSap) {{
-    if ($tg.NotifyOnAppClosedOrNetworkDown) {{
-        Send-TgAlert ""⚠️ <b>[ALERT SAP GUI TERTUTUP]</b>`nPC: <code>$pcName</code>`nWaktu: $nowStr`nAplikasi <b>SAP GUI</b> terdeteksi tertutup. Watchdog sedang membuka ulang SAP Logon...""
-    }}
-    $sapCandidates = @($tg.SapExecutablePath, 'C:\Program Files (x86)\SAP\FrontEnd\SAPgui\saplogon.exe', 'C:\Program Files\SAP\FrontEnd\SAPgui\saplogon.exe')
-    foreach ($p in $sapCandidates) {{
-        if (-not [string]::IsNullOrWhiteSpace($p) -and (Test-Path $p)) {{
-            Start-Process -FilePath $p
-            break
-        }}
     }}
 }}
 ";

@@ -15,6 +15,11 @@ public interface IWatchdogService
     (bool Success, string Message) TryLaunchSap(string? customSapPath = null);
 
     /// <summary>
+    /// Menutup aplikasi SAP GUI setelah proses export & upload selesai agar hemat RAM.
+    /// </summary>
+    (bool Success, string Message) TryCloseSap();
+
+    /// <summary>
     /// Cek apakah koneksi jaringan/internet ke Telegram & Hosting aktif.
     /// </summary>
     Task<bool> IsNetworkAvailableAsync(string? targetHost = null, CancellationToken ct = default);

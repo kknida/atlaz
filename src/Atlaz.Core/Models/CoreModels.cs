@@ -210,6 +210,21 @@ public partial class TelegramConfig : ObservableObject
 
     [ObservableProperty]
     private string _wakeOnLanMacAddress = "60-02-92-61-B8-E5";
+
+    [ObservableProperty]
+    private int _preLaunchSapMinutesBefore = 60;
+
+    [ObservableProperty]
+    private bool _autoCloseSapAfterSync = true;
+}
+
+public partial class AdminAuthConfig : ObservableObject
+{
+    [ObservableProperty]
+    private string _username = "admin";
+
+    [ObservableProperty]
+    private string _password = "darbot123";
 }
 
 /// <summary>

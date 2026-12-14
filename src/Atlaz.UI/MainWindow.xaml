@@ -98,11 +98,21 @@
                     <Button Content="📊  Dashboard" Style="{StaticResource NavBtnStyle}" 
                             Command="{Binding SwitchViewCommand}" CommandParameter="Dashboard"/>
                     <Button Content="⏰  Pengaturan Jadwal" Style="{StaticResource NavBtnStyle}" 
-                            Command="{Binding SwitchViewCommand}" CommandParameter="Scheduler"/>
+                            Command="{Binding SwitchViewCommand}" CommandParameter="Scheduler"
+                            Visibility="{Binding IsAdminLoggedIn, Converter={StaticResource BoolToVisConverter}}"/>
                     <Button Content="⚙️  Konfigurasi Sistem" Style="{StaticResource NavBtnStyle}" 
-                            Command="{Binding SwitchViewCommand}" CommandParameter="Settings"/>
+                            Command="{Binding SwitchViewCommand}" CommandParameter="Settings"
+                            Visibility="{Binding IsAdminLoggedIn, Converter={StaticResource BoolToVisConverter}}"/>
                     <Button Content="📜  Riwayat &amp; Log" Style="{StaticResource NavBtnStyle}" 
                             Command="{Binding SwitchViewCommand}" CommandParameter="History"/>
+                    <Button Content="🔐  Login Admin" Style="{StaticResource NavBtnStyle}" 
+                            Foreground="#38BDF8"
+                            Command="{Binding SwitchViewCommand}" CommandParameter="Login"
+                            Visibility="{Binding IsNotAdminLoggedIn, Converter={StaticResource BoolToVisConverter}}"/>
+                    <Button Content="🔓  Logout Admin" Style="{StaticResource NavBtnStyle}" 
+                            Foreground="#FCA5A5"
+                            Command="{Binding PerformAdminLogoutCommand}"
+                            Visibility="{Binding IsAdminLoggedIn, Converter={StaticResource BoolToVisConverter}}"/>
                 </StackPanel>
             </DockPanel>
         </Border>
@@ -126,8 +136,30 @@
                 <StackPanel>
                     <TextBlock Text="Dashboard Kontrol Darbot" FontSize="22" FontWeight="Bold" Foreground="#0F172A" Margin="0,0,0,16"/>
 
-                    <!-- Action Banner: UJI COBA RUN MANUAL -->
-                    <Border Background="#E0F2FE" BorderBrush="#7DD3FC" BorderThickness="1.5" CornerRadius="8" Padding="20" Margin="0,0,0,16">
+                    <!-- Banner Mode Monitoring (Tampil saat belum Login Admin) -->
+                    <Border Background="#F8FAFC" BorderBrush="#CBD5E1" BorderThickness="1.5" CornerRadius="8" Padding="18" Margin="0,0,0,16"
+                            Visibility="{Binding IsNotAdminLoggedIn, Converter={StaticResource BoolToVisConverter}}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
+                                <TextBlock Text="🔒 Mode Monitoring Aktif (Terkunci)" FontSize="15" FontWeight="Bold" Foreground="#334155"/>
+                                <TextBlock Text="Jadwal otomatis, Pre-Launch SAP (1 jam sebelum jadwal), dan Bot Telegram tetap berjalan normal. Login Admin diperlukan untuk menjalankan tombol manual atau mengubah konfigurasi."
+                                           FontSize="12" Foreground="#64748B" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                            </StackPanel>
+                            <Button Grid.Column="1" Content="🔐  Login Admin"
+                                    Command="{Binding SwitchViewCommand}" CommandParameter="Login"
+                                    Background="#0284C7" Foreground="#FFFFFF"
+                                    FontSize="13" FontWeight="Bold"
+                                    Padding="16,10" BorderThickness="0" Cursor="Hand" VerticalAlignment="Center"/>
+                        </Grid>
+                    </Border>
+
+                    <!-- Action Banner: UJI COBA RUN MANUAL (Hanya Tampil Jika Admin Sudah Login) -->
+                    <Border Background="#E0F2FE" BorderBrush="#7DD3FC" BorderThickness="1.5" CornerRadius="8" Padding="20" Margin="0,0,0,16"
+                            Visibility="{Binding IsAdminLoggedIn, Converter={StaticResource BoolToVisConverter}}">
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
@@ -599,11 +631,12 @@
 
                             <Border Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="6" Padding="12" Margin="0,4,0,12">
                                 <StackPanel>
-                                    <TextBlock Text="🛡️ Auto-Reopen &amp; Watchdog Windows" FontSize="13" FontWeight="Bold" Foreground="#0F172A" Margin="0,0,0,6"/>
-                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                                        <CheckBox Content="Otomatis buka ulang SAP GUI jika tertutup" IsChecked="{Binding TelegramConfig.AutoReopenSap, Mode=TwoWay}" Margin="0,0,16,0" FontSize="12.5"/>
-                                        <CheckBox Content="Otomatis buka ulang Atlaz jika tertutup (Watchdog)" IsChecked="{Binding TelegramConfig.AutoReopenAtlazWatchdog, Mode=TwoWay}" FontSize="12.5"/>
+                                    <TextBlock Text="🛡️ Auto-Reopen, Pre-Launch SAP &amp; Watchdog Windows" FontSize="13" FontWeight="Bold" Foreground="#0F172A" Margin="0,0,0,6"/>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                        <CheckBox Content="Buka SAP otomatis 1 jam sebelum jadwal" IsChecked="{Binding TelegramConfig.AutoReopenSap, Mode=TwoWay}" Margin="0,0,16,0" FontSize="12.5"/>
+                                        <CheckBox Content="Tutup SAP otomatis setelah selesai sync (hemat RAM)" IsChecked="{Binding TelegramConfig.AutoCloseSapAfterSync, Mode=TwoWay}" FontSize="12.5"/>
                                     </StackPanel>
+                                    <CheckBox Content="Watchdog: Otomatis buka ulang Darbot jika crash/tertutup" IsChecked="{Binding TelegramConfig.AutoReopenAtlazWatchdog, Mode=TwoWay}" Margin="0,0,0,8" FontSize="12.5"/>
                                     <Grid Margin="0,0,0,8">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="3*"/>
@@ -659,6 +692,33 @@
                             <TextBlock Text="{Binding TelegramTestStatusText}" FontSize="12.5" FontWeight="SemiBold" Foreground="#0369A1" TextWrapping="Wrap" Margin="0,10,0,0"/>
                         </StackPanel>
                     </Border>
+
+                    <!-- Pengaturan Akun Login Admin Darbot -->
+                    <Border Style="{StaticResource CardPanel}" Margin="0,16,0,0">
+                        <StackPanel>
+                            <TextBlock Text="🔐 Keamanan &amp; Akun Login Admin Darbot" FontSize="15" FontWeight="Bold" Foreground="#0F172A" Margin="0,0,0,4"/>
+                            <TextBlock Text="Ubah username dan password Admin untuk mengunci tombol Dashboard &amp; menu Konfigurasi." FontSize="12" Foreground="#64748B" Margin="0,0,0,12"/>
+                            <Grid Margin="0,0,0,12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                                    <TextBlock Text="Username Admin:" FontSize="12" FontWeight="SemiBold" Foreground="#334155" Margin="0,0,0,4"/>
+                                    <TextBox Text="{Binding AdminAuth.Username, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Margin="8,0,0,0">
+                                    <TextBlock Text="Password Admin:" FontSize="12" FontWeight="SemiBold" Foreground="#334155" Margin="0,0,0,4"/>
+                                    <TextBox Text="{Binding AdminAuth.Password, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                </StackPanel>
+                            </Grid>
+                            <Button Content="💾  Simpan Akun Admin"
+                                    Command="{Binding SaveSettingsCommand}"
+                                    Background="#0284C7" Foreground="#FFFFFF"
+                                    FontWeight="Bold" FontSize="12.5"
+                                    Padding="16,9" HorizontalAlignment="Left" BorderThickness="0" Cursor="Hand"/>
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
             </ScrollViewer>
 
@@ -698,6 +758,42 @@
                     </Border>
                 </StackPanel>
             </ScrollViewer>
+
+            <!-- 5. LOGIN ADMIN VIEW -->
+            <Grid>
+                <Grid.Style>
+                    <Style TargetType="Grid">
+                        <Setter Property="Visibility" Value="Collapsed"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding CurrentView}" Value="Login">
+                                <Setter Property="Visibility" Value="Visible"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Grid.Style>
+
+                <Border Style="{StaticResource CardPanel}" Width="400" VerticalAlignment="Center" HorizontalAlignment="Center" Padding="28">
+                    <StackPanel>
+                        <TextBlock Text="🔐 Login Admin Darbot" FontSize="20" FontWeight="Bold" Foreground="#0F172A" Margin="0,0,0,4"/>
+                        <TextBlock Text="Masuk untuk membuka tombol eksekusi manual, pengaturan jadwal, dan konfigurasi sistem."
+                                   FontSize="12" Foreground="#64748B" TextWrapping="Wrap" Margin="0,0,0,18"/>
+
+                        <TextBlock Text="Username:" FontSize="12.5" FontWeight="SemiBold" Foreground="#334155" Margin="0,0,0,4"/>
+                        <TextBox Text="{Binding LoginUsername, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,12"/>
+
+                        <TextBlock Text="Password:" FontSize="12.5" FontWeight="SemiBold" Foreground="#334155" Margin="0,0,0,4"/>
+                        <TextBox Text="{Binding LoginPassword, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,10"/>
+
+                        <TextBlock Text="{Binding LoginErrorMessage}" FontSize="12" FontWeight="SemiBold" Foreground="#DC2626" TextWrapping="Wrap" Margin="0,0,0,12"/>
+
+                        <Button Content="🔓  Masuk sebagai Admin"
+                                Command="{Binding PerformAdminLoginCommand}"
+                                Background="#0284C7" Foreground="#FFFFFF"
+                                FontSize="13.5" FontWeight="Bold"
+                                Padding="16,10" BorderThickness="0" Cursor="Hand"/>
+                    </StackPanel>
+                </Border>
+            </Grid>
 
         </Grid>
     </Grid>

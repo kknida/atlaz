@@ -70,6 +70,24 @@ public partial class MainViewModel : ObservableObject
     private TelegramConfig _telegramConfig = new();
 
     [ObservableProperty]
+    private AdminAuthConfig _adminAuth = new();
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsNotAdminLoggedIn))]
+    private bool _isAdminLoggedIn = false;
+
+    public bool IsNotAdminLoggedIn => !IsAdminLoggedIn;
+
+    [ObservableProperty]
+    private string _loginUsername = string.Empty;
+
+    [ObservableProperty]
+    private string _loginPassword = string.Empty;
+
+    [ObservableProperty]
+    private string _loginErrorMessage = string.Empty;
+
+    [ObservableProperty]
     private string _watchdogStatusText = "Watchdog Eksternal: Belum aktif";
 
     [ObservableProperty]
@@ -90,8 +108,8 @@ public partial class MainViewModel : ObservableObject
     private readonly System.Windows.Threading.DispatcherTimer _telegramCommandTimer;
     private bool _isPollingTelegram = false;
     private DateTime _lastTriggerDate = DateTime.MinValue;
+    private DateTime _lastPreLaunchSapDate = DateTime.MinValue;
     private DateTime? _networkDownSince = null;
-    private DateTime _lastSapAlertTime = DateTime.MinValue;
 
     public MainViewModel()
     {
@@ -149,7 +167,44 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     private void SwitchView(string viewName)
     {
+        if (!IsAdminLoggedIn && (viewName == "Scheduler" || viewName == "Settings"))
+        {
+            LoginErrorMessage = "Silakan login Admin untuk mengakses pengaturan.";
+            CurrentView = "Login";
+            return;
+        }
         CurrentView = viewName;
+    }
+
+    [RelayCommand]
+    private void PerformAdminLogin()
+    {
+        var inputUser = LoginUsername?.Trim() ?? string.Empty;
+        var inputPass = LoginPassword?.Trim() ?? string.Empty;
+
+        if (string.Equals(inputUser, AdminAuth.Username?.Trim(), StringComparison.OrdinalIgnoreCase) &&
+            inputPass == (AdminAuth.Password ?? string.Empty))
+        {
+            IsAdminLoggedIn = true;
+            LoginPassword = string.Empty;
+            LoginErrorMessage = string.Empty;
+            CurrentView = "Dashboard";
+            StatusMessage = $"Login Admin berhasil ({AdminAuth.Username}). Seluruh kontrol & konfigurasi dibuka.";
+        }
+        else
+        {
+            LoginErrorMessage = "❌ Username atau Password Admin salah!";
+        }
+    }
+
+    [RelayCommand]
+    private void PerformAdminLogout()
+    {
+        IsAdminLoggedIn = false;
+        LoginPassword = string.Empty;
+        LoginErrorMessage = string.Empty;
+        CurrentView = "Dashboard";
+        StatusMessage = "Logout Admin berhasil. Darbot kembali ke Mode Monitoring terkunci (jadwal tetap aktif).";
     }
 
     [RelayCommand]
@@ -876,6 +931,21 @@ public partial class MainViewModel : ObservableObject
             Message = StatusMessage
         });
 
+        // Tutup SAP GUI otomatis setelah sync selesai agar hemat RAM server
+        if (TelegramConfig.AutoCloseSapAfterSync && _watchdogService.IsSapRunning())
+        {
+            var closeRes = _watchdogService.TryCloseSap();
+            ExecutionHistory.Insert(0, new ExecutionHistoryItem
+            {
+                Timestamp = DateTime.Now,
+                Step = "Auto-Close SAP GUI",
+                FileName = "-",
+                RecordCount = 0,
+                Status = BotStatus.Success,
+                Message = closeRes.Message
+            });
+        }
+
         // Kirim Notifikasi Telegram jika aktif
         if (TelegramConfig.IsEnabled && TelegramConfig.NotifyOnUploadSuccess)
         {
@@ -1090,31 +1160,7 @@ public partial class MainViewModel : ObservableObject
                 }
             }
 
-            // 2. Cek SAP GUI jika AutoReopenSap aktif (cooldown alert 5 menit agar tidak spam)
-            if (TelegramConfig.AutoReopenSap && !_watchdogService.IsSapRunning())
-            {
-                if ((DateTime.Now - _lastSapAlertTime).TotalMinutes >= 5)
-                {
-                    _lastSapAlertTime = DateTime.Now;
-                    var launchRes = _watchdogService.TryLaunchSap(TelegramConfig.SapExecutablePath);
-                    ExecutionHistory.Insert(0, new ExecutionHistoryItem
-                    {
-                        Timestamp = DateTime.Now,
-                        Step = "Health Monitor (SAP GUI)",
-                        FileName = "-",
-                        RecordCount = 0,
-                        Status = launchRes.Success ? BotStatus.Warning : BotStatus.Error,
-                        Message = $"SAP GUI terdeteksi tertutup. {launchRes.Message}"
-                    });
-
-                    if (TelegramConfig.IsEnabled && TelegramConfig.NotifyOnAppClosedOrNetworkDown)
-                    {
-                        await _telegramService.SendMessageAsync(
-                            TelegramConfig,
-                            $"⚠️ <b>[ALERT SAP GUI TERTUTUP]</b>\nPC: <code>{Environment.MachineName}</code>\nWaktu: {DateTime.Now:dd/MM/yyyy HH:mm:ss} WIB\nTindakan Bot: {System.Net.WebUtility.HtmlEncode(launchRes.Message)}");
-                    }
-                }
-            }
+            // 2. SAP GUI tidak dipaksa buka 24 jam — otomatis dibuka 1 jam sebelum jadwal di OnSchedulerTick agar hemat RAM
         }
         catch
         {
@@ -1157,6 +1203,7 @@ public partial class MainViewModel : ObservableObject
                 DarsanaConfig,
                 Stream2Config,
                 TelegramConfig,
+                AdminAuth,
                 IsTestControlsVisible
             };
 
@@ -1176,6 +1223,44 @@ public partial class MainViewModel : ObservableObject
         if (!Schedule.IsEnabled || IsRunning) return;
 
         var now = DateTime.Now;
+
+        // Pre-Launch SAP GUI otomatis (default 60 menit / 1 jam sebelum jadwal harian)
+        if (TelegramConfig.AutoReopenSap &&
+            Schedule.IntervalType != ScheduleIntervalType.EveryNMinutes &&
+            IsDayActive(now.DayOfWeek) &&
+            _lastPreLaunchSapDate.Date != now.Date &&
+            TimeSpan.TryParse(Schedule.ScheduledTimeString, out var schedTime))
+        {
+            var preLaunchMin = Math.Max(5, TelegramConfig.PreLaunchSapMinutesBefore);
+            var targetToday = now.Date.Add(schedTime);
+            var preLaunchAt = targetToday.AddMinutes(-preLaunchMin);
+
+            if (now >= preLaunchAt && now < targetToday)
+            {
+                _lastPreLaunchSapDate = now;
+                if (!_watchdogService.IsSapRunning())
+                {
+                    var launchRes = _watchdogService.TryLaunchSap(TelegramConfig.SapExecutablePath);
+                    ExecutionHistory.Insert(0, new ExecutionHistoryItem
+                    {
+                        Timestamp = now,
+                        Step = $"Pre-Launch SAP ({preLaunchMin} mnt sblm jadwal)",
+                        FileName = "-",
+                        RecordCount = 0,
+                        Status = launchRes.Success ? BotStatus.Success : BotStatus.Warning,
+                        Message = launchRes.Message
+                    });
+
+                    if (TelegramConfig.IsEnabled)
+                    {
+                        _ = _telegramService.SendMessageAsync(
+                            TelegramConfig,
+                            $"⏰ <b>[PRE-LAUNCH SAP GUI]</b>\nPC: <code>{Environment.MachineName}</code>\nJadwal Sync: <b>{Schedule.ScheduledTimeString} WIB</b>\nTindakan ({preLaunchMin} menit sebelumnya): {System.Net.WebUtility.HtmlEncode(launchRes.Message)}");
+                    }
+                }
+            }
+        }
+
         if (ShouldRunNow(now))
         {
             _lastTriggerDate = now;
@@ -1288,6 +1373,12 @@ public partial class MainViewModel : ObservableObject
                 {
                     var loadedTg = JsonSerializer.Deserialize<TelegramConfig>(tgElem.GetRawText());
                     if (loadedTg != null) TelegramConfig = loadedTg;
+                }
+
+                if (root.TryGetProperty("AdminAuth", out var authElem))
+                {
+                    var loadedAuth = JsonSerializer.Deserialize<AdminAuthConfig>(authElem.GetRawText());
+                    if (loadedAuth != null) AdminAuth = loadedAuth;
                 }
 
                 if (root.TryGetProperty("IsTestControlsVisible", out var testElem))
