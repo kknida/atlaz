@@ -72,6 +72,9 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty]
     private string _watchdogStatusText = "Watchdog Eksternal: Belum aktif";
 
+    [ObservableProperty]
+    private string _telegramTestStatusText = string.Empty;
+
     /// <summary>
     /// Kontrol penampil tombol-tombol uji coba (Tahap 1-3, Tahap 4, dan Stream2).
     /// Dapat disembunyikan (false) saat aplikasi sudah masuk tahap produksi stabil.
@@ -881,21 +884,31 @@ public partial class MainViewModel : ObservableObject
     {
         if (string.IsNullOrWhiteSpace(TelegramConfig.BotToken) || string.IsNullOrWhiteSpace(TelegramConfig.ChatId))
         {
-            StatusMessage = "Isi Bot Token dan Chat ID Telegram terlebih dahulu!";
+            TelegramTestStatusText = "⚠️ Isi Bot Token dan Chat ID Telegram terlebih dahulu!";
+            StatusMessage = TelegramTestStatusText;
+            System.Windows.MessageBox.Show(TelegramTestStatusText, "Darbot - Tes Telegram", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Warning);
             return;
         }
 
+        TelegramTestStatusText = "⏳ Sedang mengirim pesan tes ke Telegram...";
         var prevEnabled = TelegramConfig.IsEnabled;
         TelegramConfig.IsEnabled = true;
 
-        var msg = $"🤖 <b>[TES KONEKSI ATLAZ BOT]</b>\n" +
+        var msg = $"🤖 <b>[TES KONEKSI DARBOT]</b>\n" +
                   $"PC Server: <code>{Environment.MachineName}</code>\n" +
                   $"Waktu: {DateTime.Now:dd/MM/yyyy HH:mm:ss} WIB\n" +
                   $"Status: Koneksi Bot Telegram <b>BERHASIL</b> terhubung!";
 
         var res = await _telegramService.SendMessageAsync(TelegramConfig, msg, queueIfOffline: false);
         TelegramConfig.IsEnabled = prevEnabled || res.Success;
-        StatusMessage = res.Success ? $"Tes Telegram SUKSES: {res.Message}" : $"Tes Telegram GAGAL: {res.Message}";
+        TelegramTestStatusText = res.Success ? $"✅ {res.Message}" : $"❌ {res.Message}";
+        StatusMessage = TelegramTestStatusText;
+
+        System.Windows.MessageBox.Show(
+            TelegramTestStatusText,
+            res.Success ? "Darbot - Telegram Berhasil" : "Darbot - Telegram Gagal",
+            System.Windows.MessageBoxButton.OK,
+            res.Success ? System.Windows.MessageBoxImage.Information : System.Windows.MessageBoxImage.Error);
     }
 
     [RelayCommand]

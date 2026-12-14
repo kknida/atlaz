@@ -644,6 +644,8 @@
                                         FontWeight="SemiBold" FontSize="12.5"
                                         Padding="14,9" BorderThickness="0" Cursor="Hand"/>
                             </StackPanel>
+
+                            <TextBlock Text="{Binding TelegramTestStatusText}" FontSize="12.5" FontWeight="SemiBold" Foreground="#0369A1" TextWrapping="Wrap" Margin="0,10,0,0"/>
                         </StackPanel>
                     </Border>
                 </StackPanel>
