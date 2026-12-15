@@ -227,6 +227,13 @@ public partial class AdminAuthConfig : ObservableObject
     private string _password = "darbot123";
 }
 
+public class WakeOnLanDevice
+{
+    public string Name { get; set; } = string.Empty;
+    public string MacAddress { get; set; } = string.Empty;
+    public string Note { get; set; } = string.Empty;
+}
+
 /// <summary>
 /// Representasi 1 baris tabel budget_realisasi di database Web Darsana.
 /// </summary>

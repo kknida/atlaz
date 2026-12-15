@@ -22,10 +22,20 @@ public partial class MainWindow : Window
 
     private void InitializeSystemTray()
     {
+        System.Drawing.Icon? appIcon = null;
+        try
+        {
+            if (!string.IsNullOrEmpty(Environment.ProcessPath))
+            {
+                appIcon = System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath);
+            }
+        }
+        catch { }
+
         _notifyIcon = new Forms.NotifyIcon
         {
             Text = "Darbot - Darsono Robot (Berjalan di Belakang Layar)",
-            Icon = SystemIcons.Application,
+            Icon = appIcon ?? SystemIcons.Application,
             Visible = true
         };
 

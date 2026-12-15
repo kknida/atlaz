@@ -6,6 +6,7 @@
         xmlns:vm="clr-namespace:Atlaz.UI.ViewModels"
         mc:Ignorable="d"
         Title="Darbot - Darsono Robot" 
+        Icon="Assets/darbot.ico"
         Height="700" Width="1060" 
         WindowStartupLocation="CenterScreen"
         Background="#F1F5F9"
@@ -80,9 +81,12 @@
         <Border Grid.Column="0" Background="#1E293B">
             <DockPanel LastChildFill="True">
                 <!-- App Title / Logo -->
-                <StackPanel DockPanel.Dock="Top" Margin="20,24,20,30">
-                    <TextBlock Text="DARBOT" FontSize="26" FontWeight="Bold" Foreground="#38BDF8"/>
-                    <TextBlock Text="Darsono Robot" FontSize="11" Foreground="#94A3B8" Margin="0,4,0,0"/>
+                <StackPanel DockPanel.Dock="Top" Margin="10,14,10,10">
+                    <Image Source="Assets/darbot-logo.png"
+                           Width="226"
+                           Stretch="Uniform"
+                           HorizontalAlignment="Center"
+                           RenderOptions.BitmapScalingMode="HighQuality"/>
                 </StackPanel>
 
                 <!-- Footer Status -->
@@ -102,6 +106,9 @@
                             Visibility="{Binding IsAdminLoggedIn, Converter={StaticResource BoolToVisConverter}}"/>
                     <Button Content="⚙️  Konfigurasi Sistem" Style="{StaticResource NavBtnStyle}" 
                             Command="{Binding SwitchViewCommand}" CommandParameter="Settings"
+                            Visibility="{Binding IsAdminLoggedIn, Converter={StaticResource BoolToVisConverter}}"/>
+                    <Button Content="⚡  Wake-on-LAN (PC)" Style="{StaticResource NavBtnStyle}" 
+                            Command="{Binding SwitchViewCommand}" CommandParameter="WakeOnLan"
                             Visibility="{Binding IsAdminLoggedIn, Converter={StaticResource BoolToVisConverter}}"/>
                     <Button Content="📜  Riwayat &amp; Log" Style="{StaticResource NavBtnStyle}" 
                             Command="{Binding SwitchViewCommand}" CommandParameter="History"/>
@@ -794,6 +801,100 @@
                     </StackPanel>
                 </Border>
             </Grid>
+
+            <!-- 6. WAKE-ON-LAN (DAFTAR KOMPUTER) VIEW -->
+            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <ScrollViewer.Style>
+                    <Style TargetType="ScrollViewer">
+                        <Setter Property="Visibility" Value="Collapsed"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding CurrentView}" Value="WakeOnLan">
+                                <Setter Property="Visibility" Value="Visible"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </ScrollViewer.Style>
+
+                <StackPanel>
+                    <TextBlock Text="⚡ Manajemen Komputer Wake-on-LAN (WoL)" FontSize="22" FontWeight="Bold" Foreground="#0F172A" Margin="0,0,0,6"/>
+                    <TextBlock Text="Daftarkan beberapa komputer dengan nama singkat agar Anda cukup mengirim /wake nama_komputer atau /listpc lewat Telegram tanpa menghafal MAC Address."
+                               FontSize="12.5" Foreground="#64748B" TextWrapping="Wrap" Margin="0,0,0,16"/>
+
+                    <!-- Form Tambah Komputer Baru -->
+                    <Border Style="{StaticResource CardPanel}">
+                        <StackPanel>
+                            <TextBlock Text="➕ Tambah Komputer Baru" FontSize="15" FontWeight="Bold" Foreground="#0F172A" Margin="0,0,0,12"/>
+                            <Grid Margin="0,0,0,12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                                    <TextBlock Text="Nama Komputer (Panggilan Telegram):" FontSize="12" FontWeight="SemiBold" Foreground="#334155" Margin="0,0,0,4"/>
+                                    <TextBox Text="{Binding NewWolName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" ToolTip="Contoh: pc-utama, keuangan, operasional"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Margin="4,0,4,0">
+                                    <TextBlock Text="MAC Address:" FontSize="12" FontWeight="SemiBold" Foreground="#334155" Margin="0,0,0,4"/>
+                                    <TextBox Text="{Binding NewWolMac, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" ToolTip="Contoh: 60-02-92-61-B8-E5"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2" Margin="8,0,0,0">
+                                    <TextBlock Text="Keterangan (Opsional):" FontSize="12" FontWeight="SemiBold" Foreground="#334155" Margin="0,0,0,4"/>
+                                    <TextBox Text="{Binding NewWolNote, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" ToolTip="Contoh: PC Meja Kusindra"/>
+                                </StackPanel>
+                            </Grid>
+
+                            <StackPanel Orientation="Horizontal">
+                                <Button Content="➕  Tambah &amp; Simpan Komputer"
+                                        Command="{Binding AddWolDeviceCommand}"
+                                        Background="#0284C7" Foreground="#FFFFFF"
+                                        FontWeight="Bold" FontSize="13"
+                                        Padding="16,9" BorderThickness="0" Cursor="Hand"/>
+                                <TextBlock Text="{Binding WolStatusMessage}" VerticalAlignment="Center" Margin="14,0,0,0" FontSize="12.5" FontWeight="SemiBold" Foreground="#0F766E"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Daftar Komputer Terdaftar -->
+                    <Border Style="{StaticResource CardPanel}">
+                        <StackPanel>
+                            <TextBlock Text="🖥️ Daftar Komputer Terdaftar" FontSize="15" FontWeight="Bold" Foreground="#0F172A" Margin="0,0,0,12"/>
+                            <DataGrid ItemsSource="{Binding WolDevices}"
+                                      AutoGenerateColumns="False"
+                                      CanUserAddRows="False"
+                                      HeadersVisibility="Column"
+                                      GridLinesVisibility="Horizontal"
+                                      Background="White"
+                                      BorderThickness="0"
+                                      RowHeight="38">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="Nama Komputer" Binding="{Binding Name}" Width="160"/>
+                                    <DataGridTextColumn Header="MAC Address" Binding="{Binding MacAddress}" Width="170"/>
+                                    <DataGridTextColumn Header="Keterangan" Binding="{Binding Note}" Width="*"/>
+                                    <DataGridTemplateColumn Header="Aksi" Width="200">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <Button Content="⚡ Nyalakan"
+                                                            Command="{Binding DataContext.TestWakeWolDeviceCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                            CommandParameter="{Binding}"
+                                                            Background="#059669" Foreground="White" FontSize="11.5" FontWeight="SemiBold"
+                                                            Padding="10,4" Margin="0,0,6,0" BorderThickness="0" Cursor="Hand"/>
+                                                    <Button Content="🗑️ Hapus"
+                                                            Command="{Binding DataContext.RemoveWolDeviceCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                            CommandParameter="{Binding}"
+                                                            Background="#DC2626" Foreground="White" FontSize="11.5" FontWeight="SemiBold"
+                                                            Padding="10,4" BorderThickness="0" Cursor="Hand"/>
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
 
         </Grid>
     </Grid>

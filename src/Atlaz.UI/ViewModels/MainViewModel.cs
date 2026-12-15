@@ -93,6 +93,21 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty]
     private string _telegramTestStatusText = string.Empty;
 
+    // Daftar Komputer Wake-on-LAN
+    public ObservableCollection<WakeOnLanDevice> WolDevices { get; } = new();
+
+    [ObservableProperty]
+    private string _newWolName = string.Empty;
+
+    [ObservableProperty]
+    private string _newWolMac = string.Empty;
+
+    [ObservableProperty]
+    private string _newWolNote = string.Empty;
+
+    [ObservableProperty]
+    private string _wolStatusMessage = string.Empty;
+
     /// <summary>
     /// Kontrol penampil tombol-tombol uji coba (Tahap 1-3, Tahap 4, dan Stream2).
     /// Dapat disembunyikan (false) saat aplikasi sudah masuk tahap produksi stabil.
@@ -167,13 +182,65 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     private void SwitchView(string viewName)
     {
-        if (!IsAdminLoggedIn && (viewName == "Scheduler" || viewName == "Settings"))
+        if (!IsAdminLoggedIn && (viewName == "Scheduler" || viewName == "Settings" || viewName == "WakeOnLan"))
         {
             LoginErrorMessage = "Silakan login Admin untuk mengakses pengaturan.";
             CurrentView = "Login";
             return;
         }
         CurrentView = viewName;
+    }
+
+    [RelayCommand]
+    private void AddWolDevice()
+    {
+        var name = NewWolName?.Trim() ?? string.Empty;
+        var mac = NewWolMac?.Trim().ToUpperInvariant() ?? string.Empty;
+        var note = NewWolNote?.Trim() ?? string.Empty;
+
+        if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(mac))
+        {
+            WolStatusMessage = "⚠️ Nama Komputer dan MAC Address wajib diisi!";
+            return;
+        }
+
+        if (WolDevices.Any(d => string.Equals(d.Name, name, StringComparison.OrdinalIgnoreCase)))
+        {
+            WolStatusMessage = $"⚠️ Nama komputer '{name}' sudah ada di daftar.";
+            return;
+        }
+
+        WolDevices.Add(new WakeOnLanDevice
+        {
+            Name = name,
+            MacAddress = mac,
+            Note = note
+        });
+
+        NewWolName = string.Empty;
+        NewWolMac = string.Empty;
+        NewWolNote = string.Empty;
+        SaveSettings();
+        WolStatusMessage = $"✅ Komputer '{name}' ({mac}) berhasil ditambahkan & disimpan.";
+    }
+
+    [RelayCommand]
+    private void RemoveWolDevice(WakeOnLanDevice? device)
+    {
+        if (device == null) return;
+        WolDevices.Remove(device);
+        SaveSettings();
+        WolStatusMessage = $"🗑️ Komputer '{device.Name}' dihapus dari daftar.";
+    }
+
+    [RelayCommand]
+    private void TestWakeWolDevice(WakeOnLanDevice? device)
+    {
+        if (device == null) return;
+        var res = _telegramService.SendWakeOnLan(device.MacAddress);
+        WolStatusMessage = res.Success
+            ? $"⚡ Berhasil kirim Magic Packet ke '{device.Name}' ({device.MacAddress})!"
+            : $"❌ Gagal: {res.Message}";
     }
 
     [RelayCommand]
@@ -1049,13 +1116,51 @@ public partial class MainViewModel : ObservableObject
 
         if (cmd is "/wake" or "/wol" or "/nyalakan")
         {
-            var targetMac = parts.Length > 1 ? parts[1].Trim() : TelegramConfig.WakeOnLanMacAddress;
+            string targetMac = TelegramConfig.WakeOnLanMacAddress;
+            string targetLabel = "Default";
+
+            if (parts.Length > 1)
+            {
+                var arg = string.Join(" ", parts.Skip(1)).Trim();
+                // Cari berdasarkan Nama Komputer di daftar WolDevices (case-insensitive)
+                var matchedDevice = WolDevices.FirstOrDefault(d =>
+                    string.Equals(d.Name, arg, StringComparison.OrdinalIgnoreCase));
+
+                if (matchedDevice != null)
+                {
+                    targetMac = matchedDevice.MacAddress;
+                    targetLabel = matchedDevice.Name;
+                }
+                else if (arg.Contains('-') || arg.Contains(':'))
+                {
+                    targetMac = arg;
+                    targetLabel = "MAC Langsung";
+                }
+                else
+                {
+                    var available = WolDevices.Count > 0
+                        ? string.Join("\n", WolDevices.Select(d => $"• <code>/wake {System.Net.WebUtility.HtmlEncode(d.Name)}</code> ({d.MacAddress})"))
+                        : "• <i>Belum ada komputer terdaftar di menu Wake-on-LAN.</i>";
+
+                    await _telegramService.SendMessageAsync(
+                        TelegramConfig,
+                        $"❌ Komputer dengan nama <b>{System.Net.WebUtility.HtmlEncode(arg)}</b> tidak ditemukan.\n\nDaftar komputer yang tersedia:\n{available}",
+                        queueIfOffline: false);
+                    return;
+                }
+            }
+            else if (WolDevices.Count > 0)
+            {
+                targetMac = WolDevices[0].MacAddress;
+                targetLabel = WolDevices[0].Name;
+            }
+
             var res = _telegramService.SendWakeOnLan(targetMac);
 
             ExecutionHistory.Insert(0, new ExecutionHistoryItem
             {
                 Timestamp = DateTime.Now,
-                Step = "Telegram Remote (Wake-on-LAN)",
+                Step = $"Telegram WoL ({targetLabel})",
                 FileName = targetMac,
                 RecordCount = res.Success ? 1 : 0,
                 Status = res.Success ? BotStatus.Success : BotStatus.Error,
@@ -1067,8 +1172,20 @@ public partial class MainViewModel : ObservableObject
                 TelegramConfig,
                 $"{icon} <b>[WAKE-ON-LAN]</b>\n" +
                 $"Pengirim (Server): <code>{Environment.MachineName}</code>\n" +
+                $"Komputer: <b>{System.Net.WebUtility.HtmlEncode(targetLabel)}</b>\n" +
                 $"Target MAC: <code>{System.Net.WebUtility.HtmlEncode(targetMac)}</code>\n" +
                 $"Hasil: {System.Net.WebUtility.HtmlEncode(res.Message)}",
+                queueIfOffline: false);
+        }
+        else if (cmd is "/listpc" or "/pc" or "/list")
+        {
+            var listText = WolDevices.Count > 0
+                ? string.Join("\n", WolDevices.Select(d => $"• <b>{System.Net.WebUtility.HtmlEncode(d.Name)}</b> — <code>{d.MacAddress}</code>" + (string.IsNullOrWhiteSpace(d.Note) ? "" : $" ({System.Net.WebUtility.HtmlEncode(d.Note)})")))
+                : "<i>Belum ada komputer terdaftar. Tambahkan di menu Wake-on-LAN (PC).</i>";
+
+            await _telegramService.SendMessageAsync(
+                TelegramConfig,
+                $"🖥️ <b>[DAFTAR KOMPUTER WAKE-ON-LAN]</b>\n{listText}\n\nCara menyalakan: kirim <code>/wake nama_komputer</code>",
                 queueIfOffline: false);
         }
         else if (cmd is "/status")
@@ -1204,6 +1321,7 @@ public partial class MainViewModel : ObservableObject
                 Stream2Config,
                 TelegramConfig,
                 AdminAuth,
+                WolDevices,
                 IsTestControlsVisible
             };
 
@@ -1381,10 +1499,31 @@ public partial class MainViewModel : ObservableObject
                     if (loadedAuth != null) AdminAuth = loadedAuth;
                 }
 
+                if (root.TryGetProperty("WolDevices", out var wolElem))
+                {
+                    var loadedWol = JsonSerializer.Deserialize<List<WakeOnLanDevice>>(wolElem.GetRawText());
+                    if (loadedWol != null)
+                    {
+                        WolDevices.Clear();
+                        foreach (var item in loadedWol) WolDevices.Add(item);
+                    }
+                }
+
                 if (root.TryGetProperty("IsTestControlsVisible", out var testElem))
                 {
                     IsTestControlsVisible = testElem.GetBoolean();
                 }
+            }
+
+            // Jika daftar komputer WoL masih kosong, tambahkan 1 default agar siap pakai
+            if (WolDevices.Count == 0 && !string.IsNullOrWhiteSpace(TelegramConfig.WakeOnLanMacAddress))
+            {
+                WolDevices.Add(new WakeOnLanDevice
+                {
+                    Name = "pc-utama",
+                    MacAddress = TelegramConfig.WakeOnLanMacAddress,
+                    Note = "Komputer default"
+                });
             }
         }
         catch
