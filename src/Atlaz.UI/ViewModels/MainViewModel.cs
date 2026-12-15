@@ -124,6 +124,7 @@ public partial class MainViewModel : ObservableObject
     private bool _isPollingTelegram = false;
     private DateTime _lastTriggerDate = DateTime.MinValue;
     private DateTime _lastPreLaunchSapDate = DateTime.MinValue;
+    private DateTime _lastHeartbeatSent = DateTime.MinValue;
     private DateTime? _networkDownSince = null;
 
     public MainViewModel()
@@ -177,6 +178,9 @@ public partial class MainViewModel : ObservableObject
         _telegramCommandTimer.Start();
 
         RefreshWatchdogStatus();
+
+        // Kirim heartbeat awal saat Darbot baru menyala
+        _ = SendHeartbeatIfDueAsync(force: true);
     }
 
     [RelayCommand]
@@ -1120,6 +1124,9 @@ public partial class MainViewModel : ObservableObject
         var res = _watchdogService.UninstallExternalWatchdog();
         StatusMessage = res.Message;
         RefreshWatchdogStatus();
+
+        // Kirim heartbeat awal saat Darbot baru menyala
+        _ = SendHeartbeatIfDueAsync(force: true);
     }
 
     private async void OnTelegramCommandPollTick(object? sender, EventArgs e)
@@ -1339,10 +1346,33 @@ public partial class MainViewModel : ObservableObject
             }
 
             // 2. SAP GUI tidak dipaksa buka 24 jam — otomatis dibuka 1 jam sebelum jadwal di OnSchedulerTick agar hemat RAM
+
+            // 3. Kirim sinyal Heartbeat ke server hosting tiap 3 menit (deteksi PC mati mendadak / offline)
+            await SendHeartbeatIfDueAsync(force: false);
         }
         catch
         {
             // Abaikan error background monitor agar tidak mengganggu UI
+        }
+    }
+
+    private async Task SendHeartbeatIfDueAsync(bool force)
+    {
+        if (!TelegramConfig.IsEnabled || !TelegramConfig.NotifyOnAppClosedOrNetworkDown)
+            return;
+
+        if (!force && (DateTime.Now - _lastHeartbeatSent).TotalMinutes < 3)
+            return;
+
+        var ok = await _telegramService.SendHeartbeatAsync(
+            DarsanaConfig.DashboardUrl,
+            TelegramConfig,
+            CurrentStatus.ToString(),
+            _watchdogService.IsSapRunning());
+
+        if (ok)
+        {
+            _lastHeartbeatSent = DateTime.Now;
         }
     }
 

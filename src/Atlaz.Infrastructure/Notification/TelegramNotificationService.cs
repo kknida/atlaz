@@ -267,4 +267,37 @@ public class TelegramNotificationService : ITelegramNotificationService
             return (false, $"Gagal mengirim Wake-on-LAN ke {macAddress}: {ex.Message}");
         }
     }
+
+    public async Task<bool> SendHeartbeatAsync(
+        string dashboardUrl,
+        TelegramConfig config,
+        string botStatus,
+        bool sapRunning,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(dashboardUrl)) return false;
+
+        try
+        {
+            var baseUrl = dashboardUrl.Trim().TrimEnd('/');
+            var url = $"{baseUrl}/api/darbot/heartbeat";
+
+            var payload = new
+            {
+                pc_name = Environment.MachineName,
+                status = botStatus,
+                sap_running = sapRunning,
+                telegram_bot_token = config?.IsEnabled == true ? (config.BotToken?.Trim() ?? "") : "",
+                telegram_chat_id = config?.IsEnabled == true ? (config.ChatId?.Trim() ?? "") : "",
+                timeout_minutes = 15
+            };
+
+            using var resp = await _httpClient.PostAsJsonAsync(url, payload, ct);
+            return resp.IsSuccessStatusCode;
+        }
+        catch
+        {
+            return false;
+        }
+    }
 }

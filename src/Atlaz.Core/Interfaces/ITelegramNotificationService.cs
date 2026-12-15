@@ -27,4 +27,9 @@ public interface ITelegramNotificationService
     /// Kirim Magic Packet Wake-on-LAN (UDP Broadcast Port 9) ke MAC Address target.
     /// </summary>
     (bool Success, string Message) SendWakeOnLan(string macAddress);
+
+    /// <summary>
+    /// Kirim sinyal Heartbeat ke Web Darsana agar server hosting bisa mendeteksi jika PC mati mendadak / offline.
+    /// </summary>
+    Task<bool> SendHeartbeatAsync(string dashboardUrl, TelegramConfig config, string botStatus, bool sapRunning, CancellationToken ct = default);
 }
