@@ -209,7 +209,7 @@ public class TelegramNotificationService : ITelegramNotificationService
                 if (msgElem.TryGetProperty("text", out var textElem))
                 {
                     var text = textElem.GetString()?.Trim();
-                    if (!string.IsNullOrWhiteSpace(text) && text.StartsWith("/"))
+                    if (!string.IsNullOrWhiteSpace(text))
                     {
                         commands.Add(text);
                     }
@@ -298,6 +298,90 @@ public class TelegramNotificationService : ITelegramNotificationService
         catch
         {
             return false;
+        }
+    }
+
+    public async Task<(bool Success, string Message)> SendMessageWithKeyboardAsync(
+        TelegramConfig config,
+        string message,
+        string[][] keyboardRows,
+        CancellationToken ct = default)
+    {
+        if (config == null || !config.IsEnabled)
+        {
+            return (false, "Notifikasi Telegram tidak aktif.");
+        }
+
+        var token = config.BotToken?.Trim();
+        var chatId = config.ChatId?.Trim();
+        if (string.IsNullOrWhiteSpace(token) || string.IsNullOrWhiteSpace(chatId))
+        {
+            return (false, "Bot Token atau Chat ID Telegram belum diisi.");
+        }
+
+        try
+        {
+            var url = $"https://api.telegram.org/bot{token}/sendMessage";
+            var keyboard = keyboardRows
+                .Select(row => row.Select(label => new { text = label }).ToArray())
+                .ToArray();
+
+            var payload = new
+            {
+                chat_id = chatId,
+                text = message,
+                parse_mode = "HTML",
+                disable_web_page_preview = true,
+                reply_markup = new
+                {
+                    keyboard = keyboard,
+                    resize_keyboard = true,
+                    is_persistent = true
+                }
+            };
+
+            using var response = await _httpClient.PostAsJsonAsync(url, payload, ct);
+            if (response.IsSuccessStatusCode)
+            {
+                return (true, "Pesan & tombol shortcut berhasil dikirim.");
+            }
+
+            var errorBody = await response.Content.ReadAsStringAsync(ct);
+            return (false, $"Gagal kirim Telegram (HTTP {(int)response.StatusCode}): {errorBody}");
+        }
+        catch (Exception ex)
+        {
+            return (false, $"Gagal kirim Telegram: {ex.Message}");
+        }
+    }
+
+    public async Task RegisterBotCommandsAsync(TelegramConfig config, CancellationToken ct = default)
+    {
+        if (config == null || !config.IsEnabled || string.IsNullOrWhiteSpace(config.BotToken))
+            return;
+
+        try
+        {
+            var url = $"https://api.telegram.org/bot{config.BotToken.Trim()}/setMyCommands";
+            var payload = new
+            {
+                commands = new[]
+                {
+                    new { command = "menu", description = "Tampilkan tombol shortcut utama" },
+                    new { command = "status", description = "Cek status Darbot & SAP GUI" },
+                    new { command = "sync", description = "Upload semua data (SAP + Stream2)" },
+                    new { command = "sap", description = "Upload data SAP saja" },
+                    new { command = "movement", description = "Upload data Movement saja" },
+                    new { command = "enroute", description = "Upload data Enroute saja" },
+                    new { command = "terminal", description = "Upload data Terminal saja" },
+                    new { command = "listpc", description = "Pilih & nyalakan komputer (Wake-on-LAN)" }
+                }
+            };
+            await _httpClient.PostAsJsonAsync(url, payload, ct);
+        }
+        catch
+        {
+            // Abaikan error sementara
         }
     }
 }

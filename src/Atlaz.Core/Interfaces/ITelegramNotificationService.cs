@@ -32,4 +32,18 @@ public interface ITelegramNotificationService
     /// Kirim sinyal Heartbeat ke Web Darsana agar server hosting bisa mendeteksi jika PC mati mendadak / offline.
     /// </summary>
     Task<bool> SendHeartbeatAsync(string dashboardUrl, TelegramConfig config, string botStatus, bool sapRunning, CancellationToken ct = default);
+
+    /// <summary>
+    /// Kirim pesan Telegram disertai tombol shortcut (ReplyKeyboardMarkup) agar user cukup klik tanpa mengetik.
+    /// </summary>
+    Task<(bool Success, string Message)> SendMessageWithKeyboardAsync(
+        TelegramConfig config,
+        string message,
+        string[][] keyboardRows,
+        CancellationToken ct = default);
+
+    /// <summary>
+    /// Daftarkan daftar perintah resmi ke tombol Menu Telegram (setMyCommands).
+    /// </summary>
+    Task RegisterBotCommandsAsync(TelegramConfig config, CancellationToken ct = default);
 }

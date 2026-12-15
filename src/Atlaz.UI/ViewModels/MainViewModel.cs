@@ -179,8 +179,12 @@ public partial class MainViewModel : ObservableObject
 
         RefreshWatchdogStatus();
 
-        // Kirim heartbeat awal saat Darbot baru menyala
+        // Kirim heartbeat awal & daftarkan tombol menu Telegram saat Darbot menyala
         _ = SendHeartbeatIfDueAsync(force: true);
+        if (TelegramConfig.IsEnabled)
+        {
+            _ = _telegramService.RegisterBotCommandsAsync(TelegramConfig);
+        }
     }
 
     [RelayCommand]
@@ -1089,7 +1093,11 @@ public partial class MainViewModel : ObservableObject
                   $"Waktu: {DateTime.Now:dd/MM/yyyy HH:mm:ss} WIB\n" +
                   $"Status: Koneksi Bot Telegram <b>BERHASIL</b> terhubung!";
 
-        var res = await _telegramService.SendMessageAsync(TelegramConfig, msg, queueIfOffline: false);
+        var res = await _telegramService.SendMessageWithKeyboardAsync(TelegramConfig, msg, GetMainTelegramKeyboard());
+        if (res.Success)
+        {
+            _ = _telegramService.RegisterBotCommandsAsync(TelegramConfig);
+        }
         TelegramConfig.IsEnabled = prevEnabled || res.Success;
         TelegramTestStatusText = res.Success ? $"✅ {res.Message}" : $"❌ {res.Message}";
         StatusMessage = TelegramTestStatusText;
@@ -1125,8 +1133,12 @@ public partial class MainViewModel : ObservableObject
         StatusMessage = res.Message;
         RefreshWatchdogStatus();
 
-        // Kirim heartbeat awal saat Darbot baru menyala
+        // Kirim heartbeat awal & daftarkan tombol menu Telegram saat Darbot menyala
         _ = SendHeartbeatIfDueAsync(force: true);
+        if (TelegramConfig.IsEnabled)
+        {
+            _ = _telegramService.RegisterBotCommandsAsync(TelegramConfig);
+        }
     }
 
     private async void OnTelegramCommandPollTick(object? sender, EventArgs e)
@@ -1153,9 +1165,52 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
+    private static string[][] GetMainTelegramKeyboard() => new[]
+    {
+        new[] { "📊 Cek Status", "🚀 Upload Semua" },
+        new[] { "📑 Upload SAP", "✈️ Upload Movement" },
+        new[] { "🛫 Upload Enroute", "🏢 Upload Terminal" },
+        new[] { "⚡ Nyalakan PC (Daftar)", "🔄 Menu Utama" }
+    };
+
+    private string[][] GetWakeOnLanTelegramKeyboard()
+    {
+        var rows = new List<string[]>();
+        var pcButtons = WolDevices.Select(d => $"⚡ Nyalakan: {d.Name}").ToList();
+        for (int i = 0; i < pcButtons.Count; i += 2)
+        {
+            if (i + 1 < pcButtons.Count)
+                rows.Add(new[] { pcButtons[i], pcButtons[i + 1] });
+            else
+                rows.Add(new[] { pcButtons[i] });
+        }
+        rows.Add(new[] { "⬅️ Kembali ke Menu Utama" });
+        return rows.ToArray();
+    }
+
     private async Task HandleTelegramCommandAsync(string rawCmd)
     {
-        var parts = rawCmd.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var trimmed = rawCmd.Trim();
+        if (string.IsNullOrWhiteSpace(trimmed)) return;
+
+        // Mapping tombol shortcut keyboard Telegram ke perintah internal
+        if (trimmed == "📊 Cek Status") trimmed = "/status";
+        else if (trimmed == "🚀 Upload Semua") trimmed = "/sync";
+        else if (trimmed == "📑 Upload SAP") trimmed = "/sap";
+        else if (trimmed == "✈️ Upload Movement") trimmed = "/movement";
+        else if (trimmed == "🛫 Upload Enroute") trimmed = "/enroute";
+        else if (trimmed == "🏢 Upload Terminal") trimmed = "/terminal";
+        else if (trimmed == "⚡ Nyalakan PC (Daftar)") trimmed = "/listpc";
+        else if (trimmed == "🔄 Menu Utama" || trimmed == "⬅️ Kembali ke Menu Utama") trimmed = "/menu";
+        else if (trimmed.StartsWith("⚡ Nyalakan:", StringComparison.OrdinalIgnoreCase))
+        {
+            var pcName = trimmed.Substring("⚡ Nyalakan:".Length).Trim();
+            trimmed = $"/wake {pcName}";
+        }
+
+        if (!trimmed.StartsWith("/")) return;
+
+        var parts = trimmed.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length == 0) return;
 
         var cmd = parts[0].ToLowerInvariant().Split('@')[0]; // dukung format /wake@namabot
@@ -1227,12 +1282,12 @@ public partial class MainViewModel : ObservableObject
         {
             var listText = WolDevices.Count > 0
                 ? string.Join("\n", WolDevices.Select(d => $"• <b>{System.Net.WebUtility.HtmlEncode(d.Name)}</b> — <code>{d.MacAddress}</code>" + (string.IsNullOrWhiteSpace(d.Note) ? "" : $" ({System.Net.WebUtility.HtmlEncode(d.Note)})")))
-                : "<i>Belum ada komputer terdaftar. Tambahkan di menu Wake-on-LAN (PC).</i>";
+                : "<i>Belum ada komputer terdaftar. Tambahkan di menu Wake-on-LAN (PC) pada aplikasi Darbot.</i>";
 
-            await _telegramService.SendMessageAsync(
+            await _telegramService.SendMessageWithKeyboardAsync(
                 TelegramConfig,
-                $"🖥️ <b>[DAFTAR KOMPUTER WAKE-ON-LAN]</b>\n{listText}\n\nCara menyalakan: kirim <code>/wake nama_komputer</code>",
-                queueIfOffline: false);
+                $"🖥️ <b>[PILIH KOMPUTER UNTUK DINYALAKAN]</b>\n{listText}\n\n👇 <i>Tinggal klik tombol nama komputer di bawah:</i>",
+                GetWakeOnLanTelegramKeyboard());
         }
         else if (cmd is "/status")
         {
@@ -1275,22 +1330,17 @@ public partial class MainViewModel : ObservableObject
                 _ = RunSelectiveSyncByModeAsync(mode);
             }
         }
-        else if (cmd is "/help" or "/start")
+        else if (cmd is "/help" or "/start" or "/menu")
         {
-            await _telegramService.SendMessageAsync(
+            await _telegramService.SendMessageWithKeyboardAsync(
                 TelegramConfig,
-                $"🤖 <b>[PERINTAH DARBOT - DARSONO ROBOT]</b>\n" +
-                $"<b>Upload Data ke Web Hosting:</b>\n" +
-                $"• <code>/sync</code> — Upload <b>Semua</b> (SAP + Terminal + Enroute + Movement)\n" +
-                $"• <code>/sync sap</code> atau <code>/sap</code> — Upload <b>SAP Saja</b>\n" +
-                $"• <code>/sync movement</code> atau <code>/movement</code> — Upload <b>Movement Saja</b>\n" +
-                $"• <code>/sync enroute</code> atau <code>/enroute</code> — Upload <b>Enroute Saja</b>\n" +
-                $"• <code>/sync terminal</code> atau <code>/terminal</code> — Upload <b>Terminal Saja</b>\n\n" +
-                $"<b>Wake-on-LAN &amp; Status:</b>\n" +
-                $"• <code>/listpc</code> — Lihat daftar komputer terdaftar\n" +
-                $"• <code>/wake nama_pc</code> — Nyalakan komputer via WoL\n" +
-                $"• <code>/status</code> — Cek status Darbot &amp; SAP GUI",
-                queueIfOffline: false);
+                $"🤖 <b>[MENU SHORTCUT DARBOT - DARSONO ROBOT]</b>\n" +
+                $"Silakan pilih tombol di bawah tanpa perlu mengetik:\n\n" +
+                $"• <b>📊 Cek Status</b> — Status Darbot &amp; SAP GUI\n" +
+                $"• <b>🚀 Upload Semua</b> — SAP + Movement + Enroute + Terminal\n" +
+                $"• <b>📑 / ✈️ / 🛫 / 🏢</b> — Upload satu per satu\n" +
+                $"• <b>⚡ Nyalakan PC (Daftar)</b> — Pilih &amp; nyalakan komputer via Wake-on-LAN",
+                GetMainTelegramKeyboard());
         }
     }
 
