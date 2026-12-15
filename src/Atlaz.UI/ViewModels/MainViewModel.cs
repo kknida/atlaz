@@ -710,29 +710,59 @@ public partial class MainViewModel : ObservableObject
     }
 
     [RelayCommand]
-    public async Task RunManualSyncAsync()
+    public Task RunManualSyncAsync()
+    {
+        return RunSelectiveSyncAsync(
+            runSap: true,
+            runTerminal: Stream2Config.DownloadTerminalCharge,
+            runEnroute: Stream2Config.DownloadEnrouteCharge,
+            runMovement: Stream2Config.DownloadMovement,
+            syncLabel: "Semua Data (SAP + Stream2)");
+    }
+
+    [RelayCommand]
+    public Task RunSelectiveSyncByModeAsync(string mode)
+    {
+        var m = (mode ?? "all").Trim().ToLowerInvariant();
+        return m switch
+        {
+            "sap" => RunSelectiveSyncAsync(true, false, false, false, "SAP Saja"),
+            "terminal" => RunSelectiveSyncAsync(false, true, false, false, "Terminal Charge Saja"),
+            "enroute" => RunSelectiveSyncAsync(false, false, true, false, "Enroute Charge Saja"),
+            "movement" => RunSelectiveSyncAsync(false, false, false, true, "Movement Saja"),
+            _ => RunSelectiveSyncAsync(
+                true,
+                Stream2Config.DownloadTerminalCharge,
+                Stream2Config.DownloadEnrouteCharge,
+                Stream2Config.DownloadMovement,
+                "Semua Data (SAP + Stream2)")
+        };
+    }
+
+    public async Task RunSelectiveSyncAsync(
+        bool runSap,
+        bool runTerminal,
+        bool runEnroute,
+        bool runMovement,
+        string syncLabel)
     {
         if (IsRunning) return;
 
         IsRunning = true;
         CurrentStatus = BotStatus.Running;
-        StatusMessage = "Menjalankan siklus otomasi 4-Tahap...";
+        StatusMessage = $"Menjalankan sinkronisasi: {syncLabel}...";
 
         // =========================================================================
         // TAHAP 1: Verifikasi Parameter Konfigurasi
         // =========================================================================
         CurrentPhase = 1;
-        ProgressValue = 20;
-        PhaseStatusText = "Tahap 1: Memeriksa kelengkapan parameter SAP & Web Darsana...";
-        await Task.Delay(300);
+        ProgressValue = 15;
+        PhaseStatusText = $"Tahap 1: Mempersiapkan sinkronisasi {syncLabel}...";
+        await Task.Delay(250);
 
         // =========================================================================
-        // TAHAP 2 s.d 4: Eksekusi Otomasi SAP GUI & Upload ke Hosting
+        // TAHAP 2 s.d 4: Eksekusi Otomasi SAP GUI & Upload ke Hosting (Jika dipilih)
         // =========================================================================
-        CurrentPhase = 2;
-        ProgressValue = 35;
-        PhaseStatusText = "Tahap 2: Menghubungi SAP GUI -> Login -> ZFM001 -> Download CSV...";
-
         var outputDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Atlaz", "exports");
         ITransferService transferService = GetActiveTransferService();
         var protocolName = DarsanaConfig.IsSftp ? (DarsanaConfig.Port == 21 ? "FTP (Port 21)" : "SFTP (Port 22)") : "API";
@@ -742,201 +772,211 @@ public partial class MainViewModel : ObservableObject
         int sapRows = 0;
         string? sapError = null;
 
-        try
+        if (runSap)
         {
-            var sapResult = await _sapAutomationService.ExecuteZfm001DownloadAsync(
-                systemId: SapConfig.SystemId,
-                client: SapConfig.Client,
-                username: SapConfig.Username,
-                password: SapConfig.EncryptedPassword,
-                fmArea: SapConfig.FmArea,
-                budgetCategory: SapConfig.BudgetCategory,
-                version: SapConfig.Version,
-                fiscalYear: SapConfig.FiscalYear,
-                fromPeriod: SapConfig.FromPeriod,
-                toPeriod: SapConfig.ToPeriod,
-                fundsCenterFrom: SapConfig.FundsCenterFrom,
-                fundsCenterTo: SapConfig.FundsCenterTo,
-                commitmentItem: SapConfig.CommitmentItem,
-                outputDirectory: outputDir,
-                statusCallback: (msg) => { PhaseStatusText = $"SAP: {msg}"; });
-
-            if (!sapResult.Success)
+            CurrentPhase = 2;
+            ProgressValue = 35;
+            PhaseStatusText = "Tahap 2: Menghubungi SAP GUI -> Login -> ZFM001 -> Download CSV...";
+            try
             {
-                sapError = $"Download SAP gagal: {sapResult.Message}";
-                ExecutionHistory.Insert(0, new ExecutionHistoryItem
+                var sapResult = await _sapAutomationService.ExecuteZfm001DownloadAsync(
+                    systemId: SapConfig.SystemId,
+                    client: SapConfig.Client,
+                    username: SapConfig.Username,
+                    password: SapConfig.EncryptedPassword,
+                    fmArea: SapConfig.FmArea,
+                    budgetCategory: SapConfig.BudgetCategory,
+                    version: SapConfig.Version,
+                    fiscalYear: SapConfig.FiscalYear,
+                    fromPeriod: SapConfig.FromPeriod,
+                    toPeriod: SapConfig.ToPeriod,
+                    fundsCenterFrom: SapConfig.FundsCenterFrom,
+                    fundsCenterTo: SapConfig.FundsCenterTo,
+                    commitmentItem: SapConfig.CommitmentItem,
+                    outputDirectory: outputDir,
+                    statusCallback: (msg) => { PhaseStatusText = $"SAP: {msg}"; });
+
+                if (!sapResult.Success)
                 {
-                    Timestamp = DateTime.Now,
-                    Step = "SAP Automation (Download)",
-                    FileName = "-",
-                    RecordCount = 0,
-                    Status = BotStatus.Error,
-                    Message = sapResult.Message
-                });
-            }
-            else
-            {
-                CurrentPhase = 3;
-                ProgressValue = 50;
-                PhaseStatusText = "Tahap 3: Memvalidasi struktur kolom CSV ZFM001...";
-
-                var validationResult = await _csvValidationService.ValidateAndParseZfm001CsvAsync(
-                    sapResult.ExportedFilePath,
-                    statusCallback: (msg) => { PhaseStatusText = $"Validasi CSV: {msg}"; });
-
-                sapFileName = validationResult.FileName;
-                sapRows = validationResult.RowsImported;
-
-                if (!validationResult.IsValid)
-                {
-                    sapError = $"Validasi CSV SAP tidak sesuai: {validationResult.Message}";
+                    sapError = $"Download SAP gagal: {sapResult.Message}";
                     ExecutionHistory.Insert(0, new ExecutionHistoryItem
                     {
                         Timestamp = DateTime.Now,
-                        Step = "Validasi CSV SAP",
-                        FileName = validationResult.FileName,
+                        Step = "SAP Automation (Download)",
+                        FileName = "-",
                         RecordCount = 0,
                         Status = BotStatus.Error,
-                        Message = validationResult.Message
+                        Message = sapResult.Message
                     });
                 }
                 else
                 {
-                    CurrentPhase = 4;
-                    ProgressValue = 65;
-                    PhaseStatusText = $"Tahap 4: Mengunggah CSV SAP via {protocolName}...";
+                    CurrentPhase = 3;
+                    ProgressValue = 50;
+                    PhaseStatusText = "Tahap 3: Memvalidasi struktur kolom CSV ZFM001...";
 
-                    var transferResult = await transferService.UploadToWebDarsanaAsync(
-                        validationResult,
-                        DarsanaConfig,
-                        statusCallback: (msg) => { PhaseStatusText = $"Upload SAP: {msg}"; });
+                    var validationResult = await _csvValidationService.ValidateAndParseZfm001CsvAsync(
+                        sapResult.ExportedFilePath,
+                        statusCallback: (msg) => { PhaseStatusText = $"Validasi CSV: {msg}"; });
 
-                    if (!transferResult.Success)
+                    sapFileName = validationResult.FileName;
+                    sapRows = validationResult.RowsImported;
+
+                    if (!validationResult.IsValid)
                     {
-                        sapError = $"Upload CSV SAP gagal: {transferResult.Message}";
+                        sapError = $"Validasi CSV SAP tidak sesuai: {validationResult.Message}";
                         ExecutionHistory.Insert(0, new ExecutionHistoryItem
                         {
                             Timestamp = DateTime.Now,
-                            Step = "Upload CSV SAP",
+                            Step = "Validasi CSV SAP",
                             FileName = validationResult.FileName,
-                            RecordCount = validationResult.RowsImported,
+                            RecordCount = 0,
                             Status = BotStatus.Error,
-                            Message = transferResult.Message
+                            Message = validationResult.Message
                         });
                     }
                     else
                     {
-                        sapSuccess = true;
-                        ExecutionHistory.Insert(0, new ExecutionHistoryItem
+                        CurrentPhase = 4;
+                        ProgressValue = 65;
+                        PhaseStatusText = $"Tahap 4: Mengunggah CSV SAP via {protocolName}...";
+
+                        var transferResult = await transferService.UploadToWebDarsanaAsync(
+                            validationResult,
+                            DarsanaConfig,
+                            statusCallback: (msg) => { PhaseStatusText = $"Upload SAP: {msg}"; });
+
+                        if (!transferResult.Success)
                         {
-                            Timestamp = DateTime.Now,
-                            Step = "Upload CSV SAP Sukses",
-                            FileName = validationResult.FileName,
-                            RecordCount = transferResult.RowsImportedOnServer,
-                            Status = BotStatus.Success,
-                            Message = $"Berhasil mengunggah CSV SAP ({transferResult.RowsImportedOnServer} baris) ke server."
-                        });
+                            sapError = $"Upload CSV SAP gagal: {transferResult.Message}";
+                            ExecutionHistory.Insert(0, new ExecutionHistoryItem
+                            {
+                                Timestamp = DateTime.Now,
+                                Step = "Upload CSV SAP",
+                                FileName = validationResult.FileName,
+                                RecordCount = validationResult.RowsImported,
+                                Status = BotStatus.Error,
+                                Message = transferResult.Message
+                            });
+                        }
+                        else
+                        {
+                            sapSuccess = true;
+                            ExecutionHistory.Insert(0, new ExecutionHistoryItem
+                            {
+                                Timestamp = DateTime.Now,
+                                Step = "Upload CSV SAP Sukses",
+                                FileName = validationResult.FileName,
+                                RecordCount = transferResult.RowsImportedOnServer,
+                                Status = BotStatus.Success,
+                                Message = $"Berhasil mengunggah CSV SAP ({transferResult.RowsImportedOnServer} baris) ke server."
+                            });
+                        }
                     }
                 }
             }
-        }
-        catch (Exception ex)
-        {
-            sapError = $"Error SAP: {ex.Message}";
-            ExecutionHistory.Insert(0, new ExecutionHistoryItem
+            catch (Exception ex)
             {
-                Timestamp = DateTime.Now,
-                Step = "SAP Error",
-                FileName = "-",
-                RecordCount = 0,
-                Status = BotStatus.Error,
-                Message = ex.Message
-            });
+                sapError = $"Error SAP: {ex.Message}";
+                ExecutionHistory.Insert(0, new ExecutionHistoryItem
+                {
+                    Timestamp = DateTime.Now,
+                    Step = "SAP Error",
+                    FileName = "-",
+                    RecordCount = 0,
+                    Status = BotStatus.Error,
+                    Message = ex.Message
+                });
+            }
         }
 
         // =========================================================================
-        // TAHAP 5 (STREAM2): Unduh 3 Laporan Stream2 (H-1) & Upload ke Hosting
+        // TAHAP 5 (STREAM2): Unduh Laporan Stream2 yang Dipilih & Upload ke Hosting
         // =========================================================================
-        CurrentPhase = 5;
-        ProgressValue = 80;
-        PhaseStatusText = "Tahap 5: Menghubungi Web Stream2 AirNav (Terminal, Enroute, Movement)...";
-
+        bool runAnyStream2 = runTerminal || runEnroute || runMovement;
         var stream2UploadedFiles = new List<string>();
         var stream2Errors = new List<string>();
 
-        try
+        if (runAnyStream2)
         {
-            var targetDate = DateTime.Today.AddDays(-Stream2Config.TargetDaysAgo);
-            var stream2OutDir = Path.Combine(outputDir, "stream2", targetDate.ToString("yyyyMMdd"));
+            CurrentPhase = 5;
+            ProgressValue = 80;
+            PhaseStatusText = $"Tahap 5: Menghubungi Web Stream2 ({syncLabel})...";
 
-            var streamResult = await _stream2AutomationService.DownloadReportsAsync(
-                baseUrl: Stream2Config.Url,
-                username: Stream2Config.Username,
-                password: Stream2Config.EncryptedPassword,
-                targetDate: targetDate,
-                outputDirectory: stream2OutDir,
-                branchCode: Stream2Config.BranchCode,
-                downloadTerminal: Stream2Config.DownloadTerminalCharge,
-                downloadEnroute: Stream2Config.DownloadEnrouteCharge,
-                downloadMovement: Stream2Config.DownloadMovement,
-                statusCallback: (msg) => { PhaseStatusText = $"Stream2: {msg}"; });
-
-            if (streamResult.DownloadedFiles.Count > 0)
+            try
             {
-                PhaseStatusText = $"Mengunggah {streamResult.DownloadedFiles.Count} file Stream2 ke server hosting...";
-                foreach (var sFile in streamResult.DownloadedFiles)
+                var targetDate = DateTime.Today.AddDays(-Stream2Config.TargetDaysAgo);
+                var stream2OutDir = Path.Combine(outputDir, "stream2", targetDate.ToString("yyyyMMdd"));
+
+                var streamResult = await _stream2AutomationService.DownloadReportsAsync(
+                    baseUrl: Stream2Config.Url,
+                    username: Stream2Config.Username,
+                    password: Stream2Config.EncryptedPassword,
+                    targetDate: targetDate,
+                    outputDirectory: stream2OutDir,
+                    branchCode: Stream2Config.BranchCode,
+                    downloadTerminal: runTerminal,
+                    downloadEnroute: runEnroute,
+                    downloadMovement: runMovement,
+                    statusCallback: (msg) => { PhaseStatusText = $"Stream2: {msg}"; });
+
+                if (streamResult.DownloadedFiles.Count > 0)
                 {
-                    var fName = Path.GetFileName(sFile);
-                    PhaseStatusText = $"Mengunggah {fName} ke server hosting...";
-                    var upRes = await transferService.UploadFileAsync(sFile, DarsanaConfig, (msg) => PhaseStatusText = msg);
-                    if (upRes.Success)
+                    PhaseStatusText = $"Mengunggah {streamResult.DownloadedFiles.Count} file Stream2 ke server hosting...";
+                    foreach (var sFile in streamResult.DownloadedFiles)
                     {
-                        stream2UploadedFiles.Add(fName);
+                        var fName = Path.GetFileName(sFile);
+                        PhaseStatusText = $"Mengunggah {fName} ke server hosting...";
+                        var upRes = await transferService.UploadFileAsync(sFile, DarsanaConfig, (msg) => PhaseStatusText = msg);
+                        if (upRes.Success)
+                        {
+                            stream2UploadedFiles.Add(fName);
+                        }
+                        else
+                        {
+                            stream2Errors.Add($"{fName}: {upRes.Message}");
+                        }
                     }
-                    else
+
+                    ExecutionHistory.Insert(0, new ExecutionHistoryItem
                     {
-                        stream2Errors.Add($"{fName}: {upRes.Message}");
-                    }
+                        Timestamp = DateTime.Now,
+                        Step = $"Stream2 ({syncLabel})",
+                        FileName = string.Join(", ", stream2UploadedFiles.Count > 0 ? stream2UploadedFiles : streamResult.DownloadedFiles.Select(Path.GetFileName)),
+                        RecordCount = stream2UploadedFiles.Count,
+                        Status = stream2Errors.Count == 0 ? BotStatus.Success : BotStatus.Warning,
+                        Message = stream2Errors.Count == 0
+                            ? $"Berhasil mengunduh & mengunggah {stream2UploadedFiles.Count} file Stream2 ke hosting."
+                            : $"Sebagian file Stream2 gagal diunggah: {string.Join("; ", stream2Errors)}"
+                    });
                 }
-
-                ExecutionHistory.Insert(0, new ExecutionHistoryItem
+                else
                 {
-                    Timestamp = DateTime.Now,
-                    Step = "Stream2 Unduh & Unggah",
-                    FileName = string.Join(", ", stream2UploadedFiles.Count > 0 ? stream2UploadedFiles : streamResult.DownloadedFiles.Select(Path.GetFileName)),
-                    RecordCount = stream2UploadedFiles.Count,
-                    Status = stream2Errors.Count == 0 ? BotStatus.Success : BotStatus.Warning,
-                    Message = stream2Errors.Count == 0 
-                        ? $"Berhasil mengunduh & mengunggah {stream2UploadedFiles.Count} file Stream2 ke hosting."
-                        : $"Sebagian file Stream2 gagal diunggah: {string.Join("; ", stream2Errors)}"
-                });
+                    stream2Errors.Add($"Stream2 tidak menghasilkan file: {streamResult.Message}");
+                    ExecutionHistory.Insert(0, new ExecutionHistoryItem
+                    {
+                        Timestamp = DateTime.Now,
+                        Step = $"Stream2 Gagal ({syncLabel})",
+                        FileName = "-",
+                        RecordCount = 0,
+                        Status = BotStatus.Warning,
+                        Message = streamResult.Message
+                    });
+                }
             }
-            else
+            catch (Exception ex)
             {
-                stream2Errors.Add($"Stream2 tidak menghasilkan file: {streamResult.Message}");
+                stream2Errors.Add($"Error Stream2: {ex.Message}");
                 ExecutionHistory.Insert(0, new ExecutionHistoryItem
                 {
                     Timestamp = DateTime.Now,
-                    Step = "Stream2 Download Gagal",
+                    Step = "Stream2 Exception",
                     FileName = "-",
                     RecordCount = 0,
-                    Status = BotStatus.Warning,
-                    Message = streamResult.Message
+                    Status = BotStatus.Error,
+                    Message = ex.Message
                 });
             }
-        }
-        catch (Exception ex)
-        {
-            stream2Errors.Add($"Error Stream2: {ex.Message}");
-            ExecutionHistory.Insert(0, new ExecutionHistoryItem
-            {
-                Timestamp = DateTime.Now,
-                Step = "Stream2 Exception",
-                FileName = "-",
-                RecordCount = 0,
-                Status = BotStatus.Error,
-                Message = ex.Message
-            });
         }
 
         // =========================================================================
@@ -947,40 +987,39 @@ public partial class MainViewModel : ObservableObject
         LastRunTime = DateTime.Now.ToString("dd MMM yyyy, HH:mm:ss");
 
         var summaryParts = new List<string>();
-        if (sapSuccess)
+        if (runSap)
         {
-            summaryParts.Add($"SAP SUKSES ({sapRows} baris)");
-        }
-        else if (sapError != null)
-        {
-            summaryParts.Add($"SAP GAGAL ({sapError})");
+            if (sapSuccess) summaryParts.Add($"SAP SUKSES ({sapRows} baris)");
+            else if (sapError != null) summaryParts.Add($"SAP GAGAL ({sapError})");
         }
 
-        if (stream2UploadedFiles.Count > 0)
+        if (runAnyStream2)
         {
-            summaryParts.Add($"Stream2 SUKSES ({stream2UploadedFiles.Count} file: {string.Join(", ", stream2UploadedFiles)})");
-        }
-        if (stream2Errors.Count > 0)
-        {
-            summaryParts.Add($"Stream2 CATATAN: {string.Join("; ", stream2Errors)}");
+            if (stream2UploadedFiles.Count > 0)
+                summaryParts.Add($"Stream2 SUKSES ({stream2UploadedFiles.Count} file: {string.Join(", ", stream2UploadedFiles)})");
+            if (stream2Errors.Count > 0)
+                summaryParts.Add($"Stream2 CATATAN: {string.Join("; ", stream2Errors)}");
         }
 
-        if (sapSuccess && stream2UploadedFiles.Count > 0 && stream2Errors.Count == 0)
+        bool allRequestedSucceeded = (!runSap || sapSuccess) && (!runAnyStream2 || (stream2UploadedFiles.Count > 0 && stream2Errors.Count == 0));
+        bool anySucceeded = sapSuccess || stream2UploadedFiles.Count > 0;
+
+        if (allRequestedSucceeded && anySucceeded)
         {
             CurrentStatus = BotStatus.Success;
-            StatusMessage = $"Sinkronisasi Penuh SUKSES! SAP ({sapRows} baris) & {stream2UploadedFiles.Count} file Stream2 berhasil masuk ke server hosting.";
-            PhaseStatusText = $"Sukses Total: {sapFileName} + {string.Join(", ", stream2UploadedFiles)} terunggah.";
+            StatusMessage = $"Sinkronisasi [{syncLabel}] SUKSES! {string.Join(" | ", summaryParts)}";
+            PhaseStatusText = $"Sukses: {string.Join(" | ", summaryParts)}";
         }
-        else if (sapSuccess || stream2UploadedFiles.Count > 0)
+        else if (anySucceeded)
         {
             CurrentStatus = BotStatus.Warning;
-            StatusMessage = $"Sinkronisasi Sebagian Berhasil: {string.Join(" | ", summaryParts)}";
+            StatusMessage = $"Sinkronisasi [{syncLabel}] Sebagian Berhasil: {string.Join(" | ", summaryParts)}";
             PhaseStatusText = $"Selesai (Parsial): {string.Join(" | ", summaryParts)}";
         }
         else
         {
             CurrentStatus = BotStatus.Error;
-            StatusMessage = $"Sinkronisasi Gagal: {string.Join(" | ", summaryParts)}";
+            StatusMessage = $"Sinkronisasi [{syncLabel}] Gagal: {string.Join(" | ", summaryParts)}";
             PhaseStatusText = "Tidak ada data yang berhasil diunggah.";
         }
 
@@ -991,15 +1030,15 @@ public partial class MainViewModel : ObservableObject
         ExecutionHistory.Insert(0, new ExecutionHistoryItem
         {
             Timestamp = DateTime.Now,
-            Step = "Ringkasan Manual / Jadwal Rutin",
+            Step = $"Ringkasan: {syncLabel}",
             FileName = allUploadedNames.Count > 0 ? string.Join(", ", allUploadedNames) : "-",
             RecordCount = sapRows + stream2UploadedFiles.Count,
             Status = CurrentStatus,
             Message = StatusMessage
         });
 
-        // Tutup SAP GUI otomatis setelah sync selesai agar hemat RAM server
-        if (TelegramConfig.AutoCloseSapAfterSync && _watchdogService.IsSapRunning())
+        // Tutup SAP GUI otomatis setelah sync SAP selesai agar hemat RAM server
+        if (runSap && TelegramConfig.AutoCloseSapAfterSync && _watchdogService.IsSapRunning())
         {
             var closeRes = _watchdogService.TryCloseSap();
             ExecutionHistory.Insert(0, new ExecutionHistoryItem
@@ -1017,7 +1056,7 @@ public partial class MainViewModel : ObservableObject
         if (TelegramConfig.IsEnabled && TelegramConfig.NotifyOnUploadSuccess)
         {
             var icon = CurrentStatus == BotStatus.Success ? "✅" : (CurrentStatus == BotStatus.Warning ? "⚠️" : "❌");
-            var tgMsg = $"{icon} <b>[ATLAZ SYNC REPORT]</b>\n" +
+            var tgMsg = $"{icon} <b>[DARBOT SYNC: {System.Net.WebUtility.HtmlEncode(syncLabel)}]</b>\n" +
                         $"PC: <code>{Environment.MachineName}</code>\n" +
                         $"Waktu: {DateTime.Now:dd/MM/yyyy HH:mm:ss} WIB\n" +
                         $"Status: <b>{CurrentStatus}</b>\n" +
@@ -1201,7 +1240,7 @@ public partial class MainViewModel : ObservableObject
                 $"Jadwal Berikutnya: {NextScheduleTime}",
                 queueIfOffline: false);
         }
-        else if (cmd is "/sync" or "/run")
+        else if (cmd is "/sync" or "/run" or "/sap" or "/movement" or "/enroute" or "/terminal")
         {
             if (IsRunning)
             {
@@ -1209,8 +1248,24 @@ public partial class MainViewModel : ObservableObject
             }
             else
             {
-                await _telegramService.SendMessageAsync(TelegramConfig, "🚀 Perintah <b>/sync</b> diterima! Menjalankan sinkronisasi penuh (SAP + Stream2 ➔ Hosting)...", queueIfOffline: false);
-                _ = RunManualSyncAsync();
+                string mode = "all";
+                if (cmd == "/sap") mode = "sap";
+                else if (cmd == "/movement") mode = "movement";
+                else if (cmd == "/enroute") mode = "enroute";
+                else if (cmd == "/terminal") mode = "terminal";
+                else if (parts.Length > 1) mode = parts[1].Trim().ToLowerInvariant();
+
+                var label = mode switch
+                {
+                    "sap" => "SAP Saja",
+                    "movement" => "Movement Saja",
+                    "enroute" => "Enroute Charge Saja",
+                    "terminal" => "Terminal Charge Saja",
+                    _ => "Semua Data (SAP + Stream2)"
+                };
+
+                await _telegramService.SendMessageAsync(TelegramConfig, $"🚀 Perintah diterima! Menjalankan unduh &amp; upload: <b>{label}</b>...", queueIfOffline: false);
+                _ = RunSelectiveSyncByModeAsync(mode);
             }
         }
         else if (cmd is "/help" or "/start")
@@ -1218,10 +1273,16 @@ public partial class MainViewModel : ObservableObject
             await _telegramService.SendMessageAsync(
                 TelegramConfig,
                 $"🤖 <b>[PERINTAH DARBOT - DARSONO ROBOT]</b>\n" +
-                $"• <code>/wake</code> — Nyalakan PC target via Wake-on-LAN (MAC default: <code>{TelegramConfig.WakeOnLanMacAddress}</code>)\n" +
-                $"• <code>/wake AA-BB-CC-DD-EE-FF</code> — Nyalakan PC dengan MAC tertentu\n" +
-                $"• <code>/status</code> — Cek status Darbot &amp; SAP GUI\n" +
-                $"• <code>/sync</code> — Jalankan sinkronisasi penuh sekarang",
+                $"<b>Upload Data ke Web Hosting:</b>\n" +
+                $"• <code>/sync</code> — Upload <b>Semua</b> (SAP + Terminal + Enroute + Movement)\n" +
+                $"• <code>/sync sap</code> atau <code>/sap</code> — Upload <b>SAP Saja</b>\n" +
+                $"• <code>/sync movement</code> atau <code>/movement</code> — Upload <b>Movement Saja</b>\n" +
+                $"• <code>/sync enroute</code> atau <code>/enroute</code> — Upload <b>Enroute Saja</b>\n" +
+                $"• <code>/sync terminal</code> atau <code>/terminal</code> — Upload <b>Terminal Saja</b>\n\n" +
+                $"<b>Wake-on-LAN &amp; Status:</b>\n" +
+                $"• <code>/listpc</code> — Lihat daftar komputer terdaftar\n" +
+                $"• <code>/wake nama_pc</code> — Nyalakan komputer via WoL\n" +
+                $"• <code>/status</code> — Cek status Darbot &amp; SAP GUI",
                 queueIfOffline: false);
         }
     }

@@ -164,63 +164,82 @@
                         </Grid>
                     </Border>
 
-                    <!-- Action Banner: UJI COBA RUN MANUAL (Hanya Tampil Jika Admin Sudah Login) -->
-                    <Border Background="#E0F2FE" BorderBrush="#7DD3FC" BorderThickness="1.5" CornerRadius="8" Padding="20" Margin="0,0,0,16"
+                    <!-- Action Banner: EKSEKUSI OTOMASI (Hanya Tampil Jika Admin Sudah Login) -->
+                    <Border Background="#E0F2FE" BorderBrush="#7DD3FC" BorderThickness="1.5" CornerRadius="8" Padding="18" Margin="0,0,0,16"
                             Visibility="{Binding IsAdminLoggedIn, Converter={StaticResource BoolToVisConverter}}">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
-                                <TextBlock Text="Uji Coba Eksekusi Otomasi Penuh (Manual Run)" FontSize="16" FontWeight="Bold" Foreground="#0369A1"/>
-                                <TextBlock Text="Menjalankan siklus otomasi penuh: Ekspor CSV SAP GUI (ZFM001) + Unduh 3 Laporan Stream2 (Terminal, Enroute, Movement) ➔ Otomatis Upload ke Server Hosting." 
-                                           FontSize="12" Foreground="#0284C7" Margin="0,4,0,0" TextWrapping="Wrap"/>
-                            </StackPanel>
-                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,8">
-                                    <Button Content="🔍  Cek Kesiapan SAP" 
+                        <StackPanel>
+                            <Grid Margin="0,0,0,12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
+                                    <TextBlock Text="Eksekusi Otomasi &amp; Upload ke Web Hosting" FontSize="16" FontWeight="Bold" Foreground="#0369A1"/>
+                                    <TextBlock Text="Jalankan sinkronisasi penuh atau pilih unggah data satu per satu (SAP, Movement, Enroute, Terminal)."
+                                               FontSize="12" Foreground="#0284C7" Margin="0,3,0,0" TextWrapping="Wrap"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button Content="🔍  Cek Kesiapan SAP"
                                             Command="{Binding DiagnoseSapCommand}"
-                                            Background="#E2E8F0" Foreground="#0F172A" 
-                                            FontSize="12.5" FontWeight="SemiBold" 
-                                            Padding="12,10" Margin="0,0,8,0" BorderThickness="0" Cursor="Hand"/>
-                                    <Button Content="▶  RUN MANUAL SEKARANG (SAP + Stream2 ➔ Hosting)" 
+                                            Background="#E2E8F0" Foreground="#0F172A"
+                                            FontSize="12.5" FontWeight="SemiBold"
+                                            Padding="12,9" Margin="0,0,8,0" BorderThickness="0" Cursor="Hand"/>
+                                    <Button Content="▶  RUN SEMUA (SAP + Stream2 ➔ Hosting)"
                                             Command="{Binding RunManualSyncCommand}"
-                                            Background="#0284C7" Foreground="#FFFFFF" 
-                                            FontSize="13" FontWeight="Bold" 
-                                            Padding="16,10" BorderThickness="0" Cursor="Hand"/>
+                                            Background="#0284C7" Foreground="#FFFFFF"
+                                            FontSize="13" FontWeight="Bold"
+                                            Padding="16,9" BorderThickness="0" Cursor="Hand"/>
                                 </StackPanel>
+                            </Grid>
 
-                                <!-- Bagian Tombol Uji Coba (Akan di-hide otomatis saat IsTestControlsVisible = false) -->
-                                <StackPanel Visibility="{Binding IsTestControlsVisible, Converter={StaticResource BoolToVisConverter}}">
-                                    <!-- Baris Tombol Pemecah Proses (Uji Coba Terpisah Tanpa Mengunci Akun SAP) -->
-                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,6">
-                                        <Button Content="📥  1. Uji Tahap 1 s.d 3 (SAP ➔ CSV Saja)" 
-                                                Command="{Binding RunPhase1To3Command}"
-                                                Background="#D97706" Foreground="#FFFFFF" 
-                                                FontSize="12" FontWeight="SemiBold" 
-                                                Padding="12,7" Margin="0,0,8,0" BorderThickness="0" Cursor="Hand"
-                                                ToolTip="Hanya mengunduh dari SAP dan memvalidasi file CSV lokal. Tidak mengirim ke server."/>
-                                        <Button Content="🚀  2. Uji Upload Hosting (CSV SAP + 3 XLSX Stream2)" 
-                                                Command="{Binding RunPhase4OnlyCommand}"
-                                                Background="#059669" Foreground="#FFFFFF" 
-                                                FontSize="12" FontWeight="SemiBold" 
-                                                Padding="12,7" BorderThickness="0" Cursor="Hand"
-                                                ToolTip="Mengunggah file CSV SAP terakhir dan 3 file Excel Stream2 (Terminal, Enroute, Movement) yang ada di folder lokal langsung ke server hosting."/>
-                                    </StackPanel>
+                            <!-- Baris Tombol Upload Satu Per Satu (Parsial) -->
+                            <WrapPanel Margin="0,0,0,8">
+                                <Button Content="📊  Upload SAP Saja"
+                                        Command="{Binding RunSelectiveSyncByModeCommand}" CommandParameter="sap"
+                                        Background="#0369A1" Foreground="#FFFFFF"
+                                        FontSize="12" FontWeight="SemiBold"
+                                        Padding="12,7" Margin="0,0,8,6" BorderThickness="0" Cursor="Hand"/>
+                                <Button Content="✈️  Upload Movement Saja"
+                                        Command="{Binding RunSelectiveSyncByModeCommand}" CommandParameter="movement"
+                                        Background="#0D9488" Foreground="#FFFFFF"
+                                        FontSize="12" FontWeight="SemiBold"
+                                        Padding="12,7" Margin="0,0,8,6" BorderThickness="0" Cursor="Hand"/>
+                                <Button Content="🛫  Upload Enroute Saja"
+                                        Command="{Binding RunSelectiveSyncByModeCommand}" CommandParameter="enroute"
+                                        Background="#4F46E5" Foreground="#FFFFFF"
+                                        FontSize="12" FontWeight="SemiBold"
+                                        Padding="12,7" Margin="0,0,8,6" BorderThickness="0" Cursor="Hand"/>
+                                <Button Content="🏢  Upload Terminal Saja"
+                                        Command="{Binding RunSelectiveSyncByModeCommand}" CommandParameter="terminal"
+                                        Background="#7C3AED" Foreground="#FFFFFF"
+                                        FontSize="12" FontWeight="SemiBold"
+                                        Padding="12,7" Margin="0,0,0,6" BorderThickness="0" Cursor="Hand"/>
+                            </WrapPanel>
 
-                                    <!-- Tombol Uji Coba Modul Ekstraksi STREAM2 (Portal Web AirNav - Periode H-1) -->
-                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                        <Button Content="🌐  3. Uji Unduh Stream2 (H-1: Terminal, Enroute &amp; Movement)" 
-                                                Command="{Binding RunStream2DownloadCommand}"
-                                                Background="#7C3AED" Foreground="#FFFFFF" 
-                                                FontSize="12" FontWeight="SemiBold" 
-                                                Padding="14,7" BorderThickness="0" Cursor="Hand"
-                                                ToolTip="Uji coba penarikan data H-1 dari portal https://stream2.airnavindonesia.co.id/ (Data Terminal Charge, Enroute Charge, dan Movement). Tombol ini akan disembunyikan setelah masa uji selesai."/>
-                                    </StackPanel>
-                                </StackPanel>
+                            <!-- Bagian Tombol Uji Coba Lanjutan -->
+                            <StackPanel Visibility="{Binding IsTestControlsVisible, Converter={StaticResource BoolToVisConverter}}">
+                                <WrapPanel>
+                                    <Button Content="📥  1. Uji SAP ➔ CSV Saja"
+                                            Command="{Binding RunPhase1To3Command}"
+                                            Background="#D97706" Foreground="#FFFFFF"
+                                            FontSize="11.5" FontWeight="SemiBold"
+                                            Padding="10,6" Margin="0,0,8,0" BorderThickness="0" Cursor="Hand"
+                                            ToolTip="Hanya mengunduh dari SAP dan memvalidasi file CSV lokal. Tidak mengirim ke server."/>
+                                    <Button Content="🚀  2. Uji Upload File Lokal ke Hosting"
+                                            Command="{Binding RunPhase4OnlyCommand}"
+                                            Background="#059669" Foreground="#FFFFFF"
+                                            FontSize="11.5" FontWeight="SemiBold"
+                                            Padding="10,6" Margin="0,0,8,0" BorderThickness="0" Cursor="Hand"
+                                            ToolTip="Mengunggah file CSV SAP terakhir dan 3 file Excel Stream2 lokal langsung ke server hosting."/>
+                                    <Button Content="🌐  3. Uji Unduh &amp; Upload 3 Stream2"
+                                            Command="{Binding RunStream2DownloadCommand}"
+                                            Background="#6D28D9" Foreground="#FFFFFF"
+                                            FontSize="11.5" FontWeight="SemiBold"
+                                            Padding="10,6" BorderThickness="0" Cursor="Hand"
+                                            ToolTip="Menarik 3 laporan H-1 dari portal Stream2 lalu langsung mengunggahnya ke hosting."/>
+                                </WrapPanel>
                             </StackPanel>
-                        </Grid>
+                        </StackPanel>
                     </Border>
 
                     <!-- Metric Cards -->
