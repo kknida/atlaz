@@ -5,6 +5,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Atlaz.Core.Interfaces;
 using Atlaz.Core.Models;
+using Atlaz.Infrastructure.MyInvoice;
 using Atlaz.Infrastructure.Notification;
 using Atlaz.Infrastructure.Sap;
 using Atlaz.Infrastructure.Stream2;
@@ -24,6 +25,7 @@ public partial class MainViewModel : ObservableObject
     private readonly IStream2AutomationService _stream2AutomationService;
     private readonly ITelegramNotificationService _telegramService;
     private readonly IWatchdogService _watchdogService;
+    private readonly IMyInvoiceSapService _myInvoiceSapService;
     private readonly string _configFilePath;
 
     [ObservableProperty]
@@ -68,6 +70,12 @@ public partial class MainViewModel : ObservableObject
 
     [ObservableProperty]
     private TelegramConfig _telegramConfig = new();
+
+    [ObservableProperty]
+    private MyInvoiceConfig _myInvoiceConfig = new();
+
+    [ObservableProperty]
+    private string _myInvoiceTestStatusText = string.Empty;
 
     [ObservableProperty]
     private AdminAuthConfig _adminAuth = new();
@@ -125,6 +133,7 @@ public partial class MainViewModel : ObservableObject
     private DateTime _lastTriggerDate = DateTime.MinValue;
     private DateTime _lastPreLaunchSapDate = DateTime.MinValue;
     private DateTime _lastHeartbeatSent = DateTime.MinValue;
+    private DateTime _lastMyInvoicePoll = DateTime.MinValue;
     private DateTime? _networkDownSince = null;
 
     public MainViewModel()
@@ -137,6 +146,7 @@ public partial class MainViewModel : ObservableObject
         _stream2AutomationService = new Stream2AutomationService();
         _telegramService = new TelegramNotificationService();
         _watchdogService = new WatchdogService();
+        _myInvoiceSapService = new MyInvoiceSapService();
 
         var appData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Atlaz");
         Directory.CreateDirectory(appData);
@@ -1110,6 +1120,173 @@ public partial class MainViewModel : ObservableObject
     }
 
     [RelayCommand]
+    public async Task RunMyInvoiceSapPostingAsync()
+    {
+        if (IsRunning) return;
+
+        if (string.IsNullOrWhiteSpace(MyInvoiceConfig.BaseUrl) || string.IsNullOrWhiteSpace(MyInvoiceConfig.ApiToken))
+        {
+            StatusMessage = "⚠️ Isi URL Web MyInvoice dan API Token (DARBOT_SAP_TOKEN) di menu Konfigurasi Sistem terlebih dahulu!";
+            MyInvoiceTestStatusText = StatusMessage;
+            return;
+        }
+
+        IsRunning = true;
+        CurrentStatus = BotStatus.Running;
+        ProgressValue = 15;
+        PhaseStatusText = "MyInvoice ➔ SAP: Mengambil antrean transaksi siap posting...";
+        StatusMessage = "Menarik antrean transaksi dari Web MyInvoice...";
+
+        try
+        {
+            var fetch = await _myInvoiceSapService.FetchQueueAsync(MyInvoiceConfig);
+            if (!fetch.Success)
+            {
+                CurrentStatus = BotStatus.Error;
+                StatusMessage = fetch.Message;
+                PhaseStatusText = fetch.Message;
+                ProgressValue = 100;
+                IsRunning = false;
+
+                ExecutionHistory.Insert(0, new ExecutionHistoryItem
+                {
+                    Timestamp = DateTime.Now,
+                    Step = "MyInvoice ➔ SAP (Fetch Queue)",
+                    FileName = "-",
+                    RecordCount = 0,
+                    Status = BotStatus.Error,
+                    Message = fetch.Message
+                });
+
+                if (TelegramConfig.IsEnabled)
+                {
+                    await _telegramService.SendMessageAsync(TelegramConfig, $"❌ <b>[MYINVOICE ➔ SAP GAGAL]</b>\n{System.Net.WebUtility.HtmlEncode(fetch.Message)}", queueIfOffline: false);
+                }
+                return;
+            }
+
+            if (fetch.Items.Count == 0)
+            {
+                CurrentStatus = BotStatus.Success;
+                StatusMessage = "Antrean MyInvoice kosong (tidak ada transaksi berstatus 'queued').";
+                PhaseStatusText = StatusMessage;
+                ProgressValue = 100;
+                IsRunning = false;
+                LastRunTime = DateTime.Now.ToString("dd MMM yyyy, HH:mm:ss");
+
+                if (TelegramConfig.IsEnabled)
+                {
+                    await _telegramService.SendMessageAsync(TelegramConfig, "ℹ️ <b>[MYINVOICE ➔ SAP]</b>\nAntrean kosong — belum ada transaksi berstatus <code>queued</code> untuk diposting.", queueIfOffline: false);
+                }
+                return;
+            }
+
+            int postedCount = 0;
+            int failedCount = 0;
+            var postedLogs = new List<string>();
+            var failedLogs = new List<string>();
+
+            for (int i = 0; i < fetch.Items.Count; i++)
+            {
+                var item = fetch.Items[i];
+                ProgressValue = 20 + ((i + 1) * 75.0 / fetch.Items.Count);
+                PhaseStatusText = $"Posting ({i + 1}/{fetch.Items.Count}): {item.ReferenceNo} ({item.CustomerName})...";
+
+                var postRes = await _sapAutomationService.PostJournalF02Async(
+                    item,
+                    SapConfig,
+                    docType: MyInvoiceConfig.DocType,
+                    customerPostingKey: MyInvoiceConfig.CustomerPostingKey,
+                    statusCallback: (msg) => PhaseStatusText = msg);
+
+                if (postRes.Success)
+                {
+                    postedCount++;
+                    await _myInvoiceSapService.ReportSuccessAsync(MyInvoiceConfig, item.Id, postRes.DocumentNumber, postRes.Message);
+                    postedLogs.Add($"• {item.ReferenceNo} ➔ Doc SAP: <b>{postRes.DocumentNumber}</b> (Rp {item.Amount:N0})");
+
+                    ExecutionHistory.Insert(0, new ExecutionHistoryItem
+                    {
+                        Timestamp = DateTime.Now,
+                        Step = $"Post SAP ({item.Tcode})",
+                        FileName = item.ReferenceNo,
+                        RecordCount = 1,
+                        Status = BotStatus.Success,
+                        Message = $"Posted! Doc SAP: {postRes.DocumentNumber} | {item.CustomerName} | Rp {item.Amount:N0}"
+                    });
+                }
+                else
+                {
+                    failedCount++;
+                    await _myInvoiceSapService.ReportFailedAsync(MyInvoiceConfig, item.Id, postRes.Message);
+                    failedLogs.Add($"• {item.ReferenceNo} ➔ ❌ {System.Net.WebUtility.HtmlEncode(postRes.Message)}");
+
+                    ExecutionHistory.Insert(0, new ExecutionHistoryItem
+                    {
+                        Timestamp = DateTime.Now,
+                        Step = $"Post SAP Gagal ({item.Tcode})",
+                        FileName = item.ReferenceNo,
+                        RecordCount = 0,
+                        Status = BotStatus.Error,
+                        Message = postRes.Message
+                    });
+                }
+            }
+
+            ProgressValue = 100;
+            LastRunTime = DateTime.Now.ToString("dd MMM yyyy, HH:mm:ss");
+            CurrentStatus = failedCount == 0 ? BotStatus.Success : (postedCount > 0 ? BotStatus.Warning : BotStatus.Error);
+            StatusMessage = $"Posting MyInvoice ➔ SAP selesai: {postedCount} Sukses, {failedCount} Gagal dari {fetch.Items.Count} transaksi.";
+            PhaseStatusText = StatusMessage;
+
+            if (TelegramConfig.IsEnabled)
+            {
+                var icon = failedCount == 0 ? "✅" : (postedCount > 0 ? "⚠️" : "❌");
+                var details = string.Join("\n", postedLogs.Concat(failedLogs));
+                await _telegramService.SendMessageAsync(
+                    TelegramConfig,
+                    $"{icon} <b>[LAPORAN POSTING MYINVOICE ➔ SAP]</b>\n" +
+                    $"PC: <code>{Environment.MachineName}</code>\n" +
+                    $"Hasil: <b>{postedCount} Sukses</b>, <b>{failedCount} Gagal</b>\n\n{details}");
+            }
+        }
+        catch (Exception ex)
+        {
+            CurrentStatus = BotStatus.Error;
+            StatusMessage = $"Error Posting MyInvoice ➔ SAP: {ex.Message}";
+            PhaseStatusText = StatusMessage;
+        }
+        finally
+        {
+            IsRunning = false;
+        }
+    }
+
+    [RelayCommand]
+    public async Task TestMyInvoiceConnectionAsync()
+    {
+        if (string.IsNullOrWhiteSpace(MyInvoiceConfig.BaseUrl) || string.IsNullOrWhiteSpace(MyInvoiceConfig.ApiToken))
+        {
+            MyInvoiceTestStatusText = "⚠️ Isi URL MyInvoice dan API Token (DARBOT_SAP_TOKEN) terlebih dahulu!";
+            System.Windows.MessageBox.Show(MyInvoiceTestStatusText, "Darbot - Tes MyInvoice", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Warning);
+            return;
+        }
+
+        MyInvoiceTestStatusText = "⏳ Menghubungi API MyInvoice...";
+        var res = await _myInvoiceSapService.FetchQueueAsync(MyInvoiceConfig);
+        MyInvoiceTestStatusText = res.Success
+            ? $"✅ Koneksi MyInvoice SUKSES! ({res.Items.Count} antrean ditemukan)."
+            : $"❌ {res.Message}";
+
+        // Jika saat tes ternyata menarik item, kembalikan statusnya atau informasikan
+        System.Windows.MessageBox.Show(
+            MyInvoiceTestStatusText,
+            res.Success ? "Darbot - Koneksi MyInvoice Berhasil" : "Darbot - Koneksi MyInvoice Gagal",
+            System.Windows.MessageBoxButton.OK,
+            res.Success ? System.Windows.MessageBoxImage.Information : System.Windows.MessageBoxImage.Error);
+    }
+
+    [RelayCommand]
     public void InstallWatchdog()
     {
         SaveSettings();
@@ -1170,7 +1347,8 @@ public partial class MainViewModel : ObservableObject
         new[] { "📊 Cek Status", "🚀 Upload Semua" },
         new[] { "📑 Upload SAP", "✈️ Upload Movement" },
         new[] { "🛫 Upload Enroute", "🏢 Upload Terminal" },
-        new[] { "⚡ Nyalakan PC (Daftar)", "🔄 Menu Utama" }
+        new[] { "📄 Post MyInvoice ➔ SAP", "⚡ Nyalakan PC (Daftar)" },
+        new[] { "🔄 Menu Utama" }
     };
 
     private string[][] GetWakeOnLanTelegramKeyboard()
@@ -1201,6 +1379,7 @@ public partial class MainViewModel : ObservableObject
         else if (trimmed == "🛫 Upload Enroute") trimmed = "/enroute";
         else if (trimmed == "🏢 Upload Terminal") trimmed = "/terminal";
         else if (trimmed == "⚡ Nyalakan PC (Daftar)") trimmed = "/listpc";
+        else if (trimmed == "📄 Post MyInvoice ➔ SAP") trimmed = "/postinvoice";
         else if (trimmed == "🔄 Menu Utama" || trimmed == "⬅️ Kembali ke Menu Utama") trimmed = "/menu";
         else if (trimmed.StartsWith("⚡ Nyalakan:", StringComparison.OrdinalIgnoreCase))
         {
@@ -1330,6 +1509,18 @@ public partial class MainViewModel : ObservableObject
                 _ = RunSelectiveSyncByModeAsync(mode);
             }
         }
+        else if (cmd is "/postinvoice" or "/myinvoice")
+        {
+            if (IsRunning)
+            {
+                await _telegramService.SendMessageAsync(TelegramConfig, "⏳ Darbot sedang menjalankan proses lain. Mohon tunggu selesai.", queueIfOffline: false);
+            }
+            else
+            {
+                await _telegramService.SendMessageAsync(TelegramConfig, "📄 Perintah diterima! Mengecek antrean <b>MyInvoice ➔ Post ke SAP</b>...", queueIfOffline: false);
+                _ = RunMyInvoiceSapPostingAsync();
+            }
+        }
         else if (cmd is "/help" or "/start" or "/menu")
         {
             await _telegramService.SendMessageWithKeyboardAsync(
@@ -1399,6 +1590,16 @@ public partial class MainViewModel : ObservableObject
 
             // 3. Kirim sinyal Heartbeat ke server hosting tiap 3 menit (deteksi PC mati mendadak / offline)
             await SendHeartbeatIfDueAsync(force: false);
+
+            // 4. Auto-poll antrean MyInvoice -> SAP jika fitur diaktifkan dan bot sedang idle
+            if (MyInvoiceConfig.IsEnabled &&
+                !IsRunning &&
+                !string.IsNullOrWhiteSpace(MyInvoiceConfig.ApiToken) &&
+                (DateTime.Now - _lastMyInvoicePoll).TotalMinutes >= Math.Max(1, MyInvoiceConfig.AutoPollMinutes))
+            {
+                _lastMyInvoicePoll = DateTime.Now;
+                _ = RunMyInvoiceSapPostingAsync();
+            }
         }
         catch
         {
@@ -1461,6 +1662,7 @@ public partial class MainViewModel : ObservableObject
                 DarsanaConfig,
                 Stream2Config,
                 TelegramConfig,
+                MyInvoiceConfig,
                 AdminAuth,
                 WolDevices,
                 IsTestControlsVisible
@@ -1632,6 +1834,12 @@ public partial class MainViewModel : ObservableObject
                 {
                     var loadedTg = JsonSerializer.Deserialize<TelegramConfig>(tgElem.GetRawText());
                     if (loadedTg != null) TelegramConfig = loadedTg;
+                }
+
+                if (root.TryGetProperty("MyInvoiceConfig", out var myInvElem))
+                {
+                    var loadedMyInv = JsonSerializer.Deserialize<MyInvoiceConfig>(myInvElem.GetRawText());
+                    if (loadedMyInv != null) MyInvoiceConfig = loadedMyInv;
                 }
 
                 if (root.TryGetProperty("AdminAuth", out var authElem))

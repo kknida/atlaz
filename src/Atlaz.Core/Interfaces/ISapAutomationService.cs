@@ -1,3 +1,5 @@
+using Atlaz.Core.Models;
+
 namespace Atlaz.Core.Interfaces;
 
 public class SapExecutionResult
@@ -40,5 +42,16 @@ public interface ISapAutomationService
     /// Melakukan diagnosis langkah-per-langkah kesiapan SAP GUI Scripting
     /// </summary>
     List<(string Langkah, bool Sukses, string Pesan)> Diagnose();
+
+    /// <summary>
+    /// Menjalankan otomasi posting langsung (F-02 / FB70) transaksi MyInvoice ke SAP GUI dan mengembalikan Nomor Dokumen SAP.
+    /// </summary>
+    Task<SapPostingResult> PostJournalF02Async(
+        MyInvoiceSapQueueItem item,
+        SapConnectionConfig sapConfig,
+        string docType = "DD",
+        string customerPostingKey = "04",
+        Action<string>? statusCallback = null,
+        CancellationToken ct = default);
 }
 

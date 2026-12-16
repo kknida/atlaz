@@ -234,6 +234,106 @@ public class WakeOnLanDevice
     public string Note { get; set; } = string.Empty;
 }
 
+public partial class MyInvoiceConfig : ObservableObject
+{
+    [ObservableProperty]
+    private bool _isEnabled = false;
+
+    [ObservableProperty]
+    private string _baseUrl = "https://myinvoice2.airnavsub.id";
+
+    [ObservableProperty]
+    private string _apiToken = string.Empty;
+
+    [ObservableProperty]
+    private string _docType = "DD";
+
+    [ObservableProperty]
+    private string _customerPostingKey = "04";
+
+    [ObservableProperty]
+    private int _autoPollMinutes = 5;
+}
+
+public class MyInvoiceSapQueueItem
+{
+    [JsonPropertyName("id")]
+    public int Id { get; set; }
+
+    [JsonPropertyName("module")]
+    public string Module { get; set; } = "advance_extend";
+
+    [JsonPropertyName("reference_no")]
+    public string ReferenceNo { get; set; } = string.Empty;
+
+    [JsonPropertyName("document_date")]
+    public string DocumentDate { get; set; } = string.Empty;
+
+    [JsonPropertyName("posting_date")]
+    public string PostingDate { get; set; } = string.Empty;
+
+    [JsonPropertyName("company_code")]
+    public string CompanyCode { get; set; } = "1000";
+
+    [JsonPropertyName("tcode")]
+    public string Tcode { get; set; } = "F-02";
+
+    [JsonPropertyName("customer_code")]
+    public string CustomerCode { get; set; } = string.Empty;
+
+    [JsonPropertyName("customer_name")]
+    public string CustomerName { get; set; } = string.Empty;
+
+    [JsonPropertyName("currency")]
+    public string Currency { get; set; } = "IDR";
+
+    [JsonPropertyName("amount")]
+    public decimal Amount { get; set; }
+
+    [JsonPropertyName("tax_code")]
+    public string TaxCode { get; set; } = "A1";
+
+    [JsonPropertyName("gl_account")]
+    public string GlAccount { get; set; } = "6201030002";
+
+    [JsonPropertyName("cost_center")]
+    public string CostCenter { get; set; } = "A022020001";
+
+    [JsonPropertyName("profit_center")]
+    public string ProfitCenter { get; set; } = "A022";
+
+    [JsonPropertyName("header_text")]
+    public string HeaderText { get; set; } = string.Empty;
+
+    [JsonPropertyName("line_text")]
+    public string LineText { get; set; } = string.Empty;
+
+    [JsonPropertyName("dpp")]
+    public decimal Dpp { get; set; }
+
+    [JsonPropertyName("ppn")]
+    public decimal Ppn { get; set; }
+
+    [JsonPropertyName("pph23")]
+    public decimal Pph23 { get; set; }
+
+    [JsonPropertyName("gl_pph23")]
+    public string GlPph23 { get; set; } = "1105010002";
+
+    [JsonPropertyName("tax_code_pph")]
+    public string TaxCodePph { get; set; } = "A0";
+
+    [JsonPropertyName("payment_terms")]
+    public string PaymentTerms { get; set; } = "ZC07";
+}
+
+public class SapPostingResult
+{
+    public bool Success { get; set; }
+    public string DocumentNumber { get; set; } = string.Empty;
+    public string Message { get; set; } = string.Empty;
+}
+
 /// <summary>
 /// Representasi 1 baris tabel budget_realisasi di database Web Darsana.
 /// </summary>

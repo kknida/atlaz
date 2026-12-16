@@ -1,7 +1,10 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 using Atlaz.Core.Interfaces;
+using Atlaz.Core.Models;
 
 namespace Atlaz.Infrastructure.Sap;
 
@@ -745,6 +748,244 @@ public class SapGuiAutomationService : ISapAutomationService
             }
         }
         catch { }
+    }
+
+    public async Task<SapPostingResult> PostJournalF02Async(
+        MyInvoiceSapQueueItem item,
+        SapConnectionConfig sapConfig,
+        string docType = "DD",
+        string customerPostingKey = "04",
+        Action<string>? statusCallback = null,
+        CancellationToken ct = default)
+    {
+        return await Task.Run(() =>
+        {
+            var result = new SapPostingResult();
+            object? rotWrapper = null;
+            object? sapRotObj = null;
+            object? sapGuiApp = null;
+            object? connection = null;
+            object? session = null;
+
+            try
+            {
+                statusCallback?.Invoke($"[{item.ReferenceNo}] Menghubungkan ke sesi SAP GUI...");
+
+                var rotType = Type.GetTypeFromProgID("SapROTWr.SapROTWrapper")
+                    ?? throw new InvalidOperationException("Komponen SAP GUI Scripting (SapROTWr.SapROTWrapper) tidak ditemukan di PC ini.");
+                rotWrapper = Activator.CreateInstance(rotType);
+
+                for (int attempt = 1; attempt <= 5; attempt++)
+                {
+                    try
+                    {
+                        sapRotObj = rotType.InvokeMember("GetROTEntry", System.Reflection.BindingFlags.InvokeMethod, null, rotWrapper, new object[] { "SAPGUI" });
+                        if (sapRotObj != null) break;
+                    }
+                    catch { }
+                    Thread.Sleep(800);
+                }
+
+                if (sapRotObj == null)
+                {
+                    throw new InvalidOperationException("SAP Logon belum terbuka atau Scripting belum diaktifkan.");
+                }
+
+                sapGuiApp = sapRotObj.GetType().InvokeMember("GetScriptingEngine", System.Reflection.BindingFlags.InvokeMethod, null, sapRotObj, null)
+                    ?? throw new InvalidOperationException("SAP GUI Scripting Engine tidak aktif (pastikan sapgui/user_scripting=TRUE).");
+
+                // Cari sesi SAP aktif yang sudah terbuka
+                var appChildren = sapGuiApp.GetType().InvokeMember("Children", System.Reflection.BindingFlags.GetProperty, null, sapGuiApp, null);
+                int cCount = 0;
+                if (appChildren != null)
+                {
+                    cCount = (int)appChildren.GetType().InvokeMember("Count", System.Reflection.BindingFlags.GetProperty, null, appChildren, null)!;
+                }
+
+                for (int c = 0; c < cCount && session == null; c++)
+                {
+                    try
+                    {
+                        var candConn = appChildren!.GetType().InvokeMember("Item", System.Reflection.BindingFlags.InvokeMethod, null, appChildren, new object[] { c });
+                        var candSessions = candConn?.GetType().InvokeMember("Children", System.Reflection.BindingFlags.GetProperty, null, candConn, null);
+                        if (candSessions == null) continue;
+                        int sCount = (int)candSessions.GetType().InvokeMember("Count", System.Reflection.BindingFlags.GetProperty, null, candSessions, null)!;
+                        if (sCount > 0)
+                        {
+                            connection = candConn;
+                            session = candSessions.GetType().InvokeMember("Item", System.Reflection.BindingFlags.InvokeMethod, null, candSessions, new object[] { 0 });
+                        }
+                    }
+                    catch { }
+                }
+
+                if (session == null)
+                {
+                    throw new InvalidOperationException("Belum ada sesi SAP GUI yang terbuka/login. Silakan pastikan SAP Logon sudah aktif.");
+                }
+
+                var sessionType = session.GetType();
+                var tcode = string.IsNullOrWhiteSpace(item.Tcode) ? "F-02" : item.Tcode.Trim().ToUpperInvariant();
+                var sapDocDate = ToSapDate(item.DocumentDate);
+                var sapPostDate = ToSapDate(item.PostingDate);
+                var refText = (item.ReferenceNo ?? "").Trim();
+                if (refText.Length > 16) refText = refText.Substring(0, 16);
+                var hdrText = (item.HeaderText ?? "").Trim();
+                if (hdrText.Length > 25) hdrText = hdrText.Substring(0, 25);
+                var lineText = (item.LineText ?? "").Trim();
+                if (lineText.Length > 50) lineText = lineText.Substring(0, 50);
+
+                // 1. Buka T-Code (default /nF-02)
+                statusCallback?.Invoke($"[{item.ReferenceNo}] Membuka T-Code /n{tcode}...");
+                TrySetTextIfExists(session, sessionType, "wnd[0]/tbar[0]/okcd", $"/n{tcode}");
+                SendVKey(session, sessionType, 0);
+                Thread.Sleep(1200);
+
+                // 2. Isi Header Dokumen (F-02)
+                statusCallback?.Invoke($"[{item.ReferenceNo}] Mengisi Header Dokumen ({docType} / {item.CompanyCode})...");
+                TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtBKPF-BLDAT", sapDocDate);
+                TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtBKPF-BLART", string.IsNullOrWhiteSpace(docType) ? "DD" : docType.Trim());
+                TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtBKPF-BUKRS", item.CompanyCode);
+                TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtBKPF-BUDAT", sapPostDate);
+                TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtBKPF-WAERS", item.Currency);
+                TrySetTextIfExists(session, sessionType, "wnd[0]/usr/txtBKPF-XBLNR", refText);
+                TrySetTextIfExists(session, sessionType, "wnd[0]/usr/txtBKPF-BKTXT", hdrText);
+
+                // 3. Baris 1: PPh Pasal 23 (Debit - PK 40) jika PPh23 > 0
+                bool hasPph = item.Pph23 > 0;
+                if (hasPph)
+                {
+                    statusCallback?.Invoke($"[{item.ReferenceNo}] Input Baris 1: PPh 23 ({item.GlPph23}) = {item.Pph23:N0}...");
+                    TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtRF05A-NEWBS", "40");
+                    TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtRF05A-NEWKO", item.GlPph23);
+                    SendVKey(session, sessionType, 0);
+                    Thread.Sleep(800);
+                    ThrowIfSapStatusBarError(session, sessionType, "Header / Baris 1 (PPh 23)");
+
+                    TrySetTextIfExists(session, sessionType, "wnd[0]/usr/txtBSEG-WRBTR", FormatSapAmount(item.Pph23));
+                    TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtBSEG-MWSKZ", item.TaxCodePph);
+                    TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtCOBL-PRCTR", item.ProfitCenter);
+                    TrySetTextIfExists(session, sessionType, "wnd[0]/usr/subBLOCK:SAPLKACB:1006/ctxtCOBL-PRCTR", item.ProfitCenter);
+                    TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtBSEG-SGTXT", lineText);
+                }
+
+                // 4. Baris 2: Pendapatan Advance/Extend (Kredit - PK 50)
+                statusCallback?.Invoke($"[{item.ReferenceNo}] Input Baris Pendapatan ({item.GlAccount}) DPP={item.Dpp:N0} + PPN={item.Ppn:N0}...");
+                TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtRF05A-NEWBS", "50");
+                TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtRF05A-NEWKO", item.GlAccount);
+                SendVKey(session, sessionType, 0);
+                Thread.Sleep(800);
+                ThrowIfSapStatusBarError(session, sessionType, "Masuk Baris Pendapatan (PK 50)");
+
+                // Pada F-02, nilai gross = DPP + PPN dengan Tax Code PPN (A1)
+                var revenueGross = item.Dpp + item.Ppn;
+                TrySetTextIfExists(session, sessionType, "wnd[0]/usr/txtBSEG-WRBTR", FormatSapAmount(revenueGross));
+                TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtBSEG-MWSKZ", item.TaxCode);
+                TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtCOBL-KOSTL", item.CostCenter);
+                TrySetTextIfExists(session, sessionType, "wnd[0]/usr/subBLOCK:SAPLKACB:1006/ctxtCOBL-KOSTL", item.CostCenter);
+                TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtBSEG-SGTXT", lineText);
+
+                // 5. Baris 3: Piutang Usaha Customer (Debit - PK 04 / 01)
+                var custPk = string.IsNullOrWhiteSpace(customerPostingKey) ? "04" : customerPostingKey.Trim();
+                statusCallback?.Invoke($"[{item.ReferenceNo}] Input Baris Customer ({item.CustomerCode}) = {item.Amount:N0}...");
+                TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtRF05A-NEWBS", custPk);
+                TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtRF05A-NEWKO", item.CustomerCode);
+                SendVKey(session, sessionType, 0);
+                Thread.Sleep(800);
+                ThrowIfSapStatusBarError(session, sessionType, $"Masuk Baris Customer (PK {custPk})");
+
+                TrySetTextIfExists(session, sessionType, "wnd[0]/usr/txtBSEG-WRBTR", FormatSapAmount(item.Amount));
+                TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtBSEG-ZTERM", item.PaymentTerms);
+                TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtBSEG-ZFBDT", sapDocDate);
+                TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtBSEG-SGTXT", lineText);
+
+                // 6. Klik POST / Save (Ctrl+S = VKey 11)
+                statusCallback?.Invoke($"[{item.ReferenceNo}] Melakukan POST dokumen ke SAP...");
+                SendVKey(session, sessionType, 11);
+                Thread.Sleep(1500);
+
+                // Jika muncul warning (W), tekan Enter untuk konfirmasi
+                var (msgType, msgText) = ReadSapStatusBar(session, sessionType);
+                if (msgType == "W")
+                {
+                    SendVKey(session, sessionType, 0);
+                    Thread.Sleep(1200);
+                    (msgType, msgText) = ReadSapStatusBar(session, sessionType);
+                }
+
+                if (msgType is "E" or "A")
+                {
+                    throw new InvalidOperationException($"SAP menolak posting: {msgText}");
+                }
+
+                // Ekstrak nomor dokumen SAP (misal: Document 1900001234 was posted in company code 1000)
+                var docMatch = Regex.Match(msgText ?? "", @"\b(\d{8,12})\b");
+                if (docMatch.Success)
+                {
+                    result.Success = true;
+                    result.DocumentNumber = docMatch.Groups[1].Value;
+                    result.Message = msgText ?? $"Document {result.DocumentNumber} posted.";
+                }
+                else
+                {
+                    throw new InvalidOperationException($"Posting selesai namun nomor dokumen SAP tidak terbaca di status bar: '{msgText}'");
+                }
+            }
+            catch (Exception ex)
+            {
+                result.Success = false;
+                result.Message = GetFullErrorMessage(ex);
+            }
+            finally
+            {
+                ReleaseCom(session);
+                ReleaseCom(connection);
+                ReleaseCom(sapGuiApp);
+                ReleaseCom(sapRotObj);
+                ReleaseCom(rotWrapper);
+            }
+
+            return result;
+        }, ct);
+    }
+
+    private static string ToSapDate(string ymd)
+    {
+        if (DateTime.TryParseExact(ymd, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var dt))
+            return dt.ToString("dd.MM.yyyy");
+        if (DateTime.TryParse(ymd, out var dt2))
+            return dt2.ToString("dd.MM.yyyy");
+        return DateTime.Today.ToString("dd.MM.yyyy");
+    }
+
+    private static string FormatSapAmount(decimal value)
+    {
+        return Math.Round(value, 0, MidpointRounding.AwayFromZero).ToString("0", CultureInfo.InvariantCulture);
+    }
+
+    private static (string Type, string Text) ReadSapStatusBar(object session, Type sessionType)
+    {
+        try
+        {
+            var sbar = sessionType.InvokeMember("FindById", System.Reflection.BindingFlags.InvokeMethod, null, session, new object[] { "wnd[0]/sbar" });
+            if (sbar != null)
+            {
+                var t = sbar.GetType().InvokeMember("MessageType", System.Reflection.BindingFlags.GetProperty, null, sbar, null)?.ToString() ?? "";
+                var txt = sbar.GetType().InvokeMember("Text", System.Reflection.BindingFlags.GetProperty, null, sbar, null)?.ToString() ?? "";
+                return (t.Trim().ToUpperInvariant(), txt.Trim());
+            }
+        }
+        catch { }
+        return ("", "");
+    }
+
+    private static void ThrowIfSapStatusBarError(object session, Type sessionType, string stage)
+    {
+        var (msgType, msgText) = ReadSapStatusBar(session, sessionType);
+        if (msgType is "E" or "A")
+        {
+            throw new InvalidOperationException($"Error SAP pada {stage}: {msgText}");
+        }
     }
 
     private static void ReleaseCom(object? comObj)
