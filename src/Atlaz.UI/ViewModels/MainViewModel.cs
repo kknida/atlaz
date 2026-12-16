@@ -172,10 +172,10 @@ public partial class MainViewModel : ObservableObject
         _schedulerTimer.Start();
         UpdateNextScheduleTimeDisplay();
 
-        // Inisialisasi health monitor timer (cek SAP & jaringan setiap 60 detik)
+        // Inisialisasi health monitor timer (cek jaringan, Heartbeat, & tombol "Refresh SAP" Web Darsana tiap 30 detik)
         _healthMonitorTimer = new System.Windows.Threading.DispatcherTimer
         {
-            Interval = TimeSpan.FromSeconds(60)
+            Interval = TimeSpan.FromSeconds(30)
         };
         _healthMonitorTimer.Tick += OnHealthMonitorTick;
         _healthMonitorTimer.Start();
@@ -1174,11 +1174,7 @@ public partial class MainViewModel : ObservableObject
                 ProgressValue = 100;
                 IsRunning = false;
                 LastRunTime = DateTime.Now.ToString("dd MMM yyyy, HH:mm:ss");
-
-                if (TelegramConfig.IsEnabled)
-                {
-                    await _telegramService.SendMessageAsync(TelegramConfig, "ℹ️ <b>[MYINVOICE ➔ SAP]</b>\nAntrean kosong — belum ada transaksi berstatus <code>queued</code> untuk diposting.", queueIfOffline: false);
-                }
+                // Jangan kirim notif Telegram jika antrean kosong agar tidak mengganggu HP
                 return;
             }
 
@@ -1644,21 +1640,44 @@ public partial class MainViewModel : ObservableObject
 
     private async Task SendHeartbeatIfDueAsync(bool force)
     {
-        if (!TelegramConfig.IsEnabled || !TelegramConfig.NotifyOnAppClosedOrNetworkDown)
+        if (string.IsNullOrWhiteSpace(DarsanaConfig.DashboardUrl))
             return;
 
-        if (!force && (DateTime.Now - _lastHeartbeatSent).TotalMinutes < 3)
+        if (!force && (DateTime.Now - _lastHeartbeatSent).TotalSeconds < 25)
             return;
 
-        var ok = await _telegramService.SendHeartbeatAsync(
+        var res = await _telegramService.SendHeartbeatAsync(
             DarsanaConfig.DashboardUrl,
             TelegramConfig,
             CurrentStatus.ToString(),
             _watchdogService.IsSapRunning());
 
-        if (ok)
+        if (res.Ok)
         {
             _lastHeartbeatSent = DateTime.Now;
+        }
+
+        // Jika admin klik tombol "Refresh SAP" di halaman /finance Web Darsana, langsung jalankan Upload SAP Saja!
+        if (res.RefreshSapRequested && !IsRunning)
+        {
+            ExecutionHistory.Insert(0, new ExecutionHistoryItem
+            {
+                Timestamp = DateTime.Now,
+                Step = "Trigger Web Darsana (Refresh SAP)",
+                FileName = "-",
+                RecordCount = 0,
+                Status = BotStatus.Running,
+                Message = "Menerima perintah 'Refresh SAP' dari halaman /finance Web Darsana. Memulai ekspor & upload SAP..."
+            });
+
+            if (TelegramConfig.IsEnabled)
+            {
+                _ = _telegramService.SendMessageAsync(
+                    TelegramConfig,
+                    $"🌐 <b>[TRIGGER WEB DARSANA: REFRESH SAP]</b>\nPC: <code>{Environment.MachineName}</code>\nMemulai ekspor &amp; upload data SAP (ZFM001) ke Web Darsana...");
+            }
+
+            _ = RunSelectiveSyncByModeAsync("sap");
         }
     }
 

@@ -268,14 +268,14 @@ public class TelegramNotificationService : ITelegramNotificationService
         }
     }
 
-    public async Task<bool> SendHeartbeatAsync(
+    public async Task<(bool Ok, bool RefreshSapRequested)> SendHeartbeatAsync(
         string dashboardUrl,
         TelegramConfig config,
         string botStatus,
         bool sapRunning,
         CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(dashboardUrl)) return false;
+        if (string.IsNullOrWhiteSpace(dashboardUrl)) return (false, false);
 
         try
         {
@@ -293,11 +293,25 @@ public class TelegramNotificationService : ITelegramNotificationService
             };
 
             using var resp = await _httpClient.PostAsJsonAsync(url, payload, ct);
-            return resp.IsSuccessStatusCode;
+            if (!resp.IsSuccessStatusCode) return (false, false);
+
+            var body = await resp.Content.ReadAsStringAsync(ct);
+            bool refreshRequested = false;
+            try
+            {
+                using var doc = JsonDocument.Parse(body);
+                if (doc.RootElement.TryGetProperty("refresh_sap_requested", out var flagElem))
+                {
+                    refreshRequested = flagElem.ValueKind == JsonValueKind.True;
+                }
+            }
+            catch { }
+
+            return (true, refreshRequested);
         }
         catch
         {
-            return false;
+            return (false, false);
         }
     }
 

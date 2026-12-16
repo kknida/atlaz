@@ -29,9 +29,9 @@ public interface ITelegramNotificationService
     (bool Success, string Message) SendWakeOnLan(string macAddress);
 
     /// <summary>
-    /// Kirim sinyal Heartbeat ke Web Darsana agar server hosting bisa mendeteksi jika PC mati mendadak / offline.
+    /// Kirim sinyal Heartbeat ke Web Darsana sekaligus cek apakah ada perintah "Refresh SAP" dari halaman /finance.
     /// </summary>
-    Task<bool> SendHeartbeatAsync(string dashboardUrl, TelegramConfig config, string botStatus, bool sapRunning, CancellationToken ct = default);
+    Task<(bool Ok, bool RefreshSapRequested)> SendHeartbeatAsync(string dashboardUrl, TelegramConfig config, string botStatus, bool sapRunning, CancellationToken ct = default);
 
     /// <summary>
     /// Kirim pesan Telegram disertai tombol shortcut (ReplyKeyboardMarkup) agar user cukup klik tanpa mengetik.
