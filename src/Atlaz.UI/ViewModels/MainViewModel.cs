@@ -130,6 +130,7 @@ public partial class MainViewModel : ObservableObject
     private readonly System.Windows.Threading.DispatcherTimer _healthMonitorTimer;
     private readonly System.Windows.Threading.DispatcherTimer _telegramCommandTimer;
     private bool _isPollingTelegram = false;
+    private bool _awaitingNewSapPassword = false;
     private DateTime _lastTriggerDate = DateTime.MinValue;
     private DateTime _lastPreLaunchSapDate = DateTime.MinValue;
     private DateTime _lastHeartbeatSent = DateTime.MinValue;
@@ -1347,7 +1348,7 @@ public partial class MainViewModel : ObservableObject
         new[] { "📑 Upload SAP", "✈️ Upload Movement" },
         new[] { "🛫 Upload Enroute", "🏢 Upload Terminal" },
         new[] { "📄 Post MyInvoice ➔ SAP", "⚡ Nyalakan PC (Daftar)" },
-        new[] { "🔄 Menu Utama" }
+        new[] { "🔑 Ubah Password SAP", "🔄 Menu Utama" }
     };
 
     private string[][] GetWakeOnLanTelegramKeyboard()
@@ -1370,6 +1371,42 @@ public partial class MainViewModel : ObservableObject
         var trimmed = rawCmd.Trim();
         if (string.IsNullOrWhiteSpace(trimmed)) return;
 
+        // Jika bot sedang menunggu input Password SAP baru dari user
+        if (_awaitingNewSapPassword)
+        {
+            if (trimmed.Equals("/batal", StringComparison.OrdinalIgnoreCase) ||
+                trimmed.Equals("batal", StringComparison.OrdinalIgnoreCase) ||
+                trimmed == "🔄 Menu Utama")
+            {
+                _awaitingNewSapPassword = false;
+                await _telegramService.SendMessageWithKeyboardAsync(
+                    TelegramConfig,
+                    "❎ Pengubahan Password SAP dibatalkan.",
+                    GetMainTelegramKeyboard());
+                return;
+            }
+
+            _awaitingNewSapPassword = false;
+            SapConfig.EncryptedPassword = trimmed;
+            SaveSettings();
+
+            ExecutionHistory.Insert(0, new ExecutionHistoryItem
+            {
+                Timestamp = DateTime.Now,
+                Step = "Telegram (Ubah Password SAP)",
+                FileName = "-",
+                RecordCount = 0,
+                Status = BotStatus.Success,
+                Message = "Password SAP berhasil diperbarui melalui Bot Telegram."
+            });
+
+            await _telegramService.SendMessageWithKeyboardAsync(
+                TelegramConfig,
+                $"✅ <b>[PASSWORD SAP DIPERBARUI]</b>\nPC: <code>{Environment.MachineName}</code>\nPassword SAP baru telah disimpan ke konfigurasi Darbot.\n<i>(Demi keamanan, Anda dapat menghapus pesan password Anda di atas).</i>",
+                GetMainTelegramKeyboard());
+            return;
+        }
+
         // Mapping tombol shortcut keyboard Telegram ke perintah internal
         if (trimmed == "📊 Cek Status") trimmed = "/status";
         else if (trimmed == "🚀 Upload Semua") trimmed = "/sync";
@@ -1379,6 +1416,7 @@ public partial class MainViewModel : ObservableObject
         else if (trimmed == "🏢 Upload Terminal") trimmed = "/terminal";
         else if (trimmed == "⚡ Nyalakan PC (Daftar)") trimmed = "/listpc";
         else if (trimmed == "📄 Post MyInvoice ➔ SAP") trimmed = "/postinvoice";
+        else if (trimmed == "🔑 Ubah Password SAP") trimmed = "/setpasssap";
         else if (trimmed == "🔄 Menu Utama" || trimmed == "⬅️ Kembali ke Menu Utama") trimmed = "/menu";
         else if (trimmed.StartsWith("⚡ Nyalakan:", StringComparison.OrdinalIgnoreCase))
         {
@@ -1518,6 +1556,38 @@ public partial class MainViewModel : ObservableObject
             {
                 await _telegramService.SendMessageAsync(TelegramConfig, "📄 Perintah diterima! Mengecek antrean <b>MyInvoice ➔ Post ke SAP</b>...", queueIfOffline: false);
                 _ = RunMyInvoiceSapPostingAsync();
+            }
+        }
+        else if (cmd is "/setpasssap" or "/passsap" or "/gantipass")
+        {
+            if (parts.Length > 1)
+            {
+                var newPass = trimmed.Substring(parts[0].Length).Trim();
+                SapConfig.EncryptedPassword = newPass;
+                SaveSettings();
+
+                ExecutionHistory.Insert(0, new ExecutionHistoryItem
+                {
+                    Timestamp = DateTime.Now,
+                    Step = "Telegram (Ubah Password SAP)",
+                    FileName = "-",
+                    RecordCount = 0,
+                    Status = BotStatus.Success,
+                    Message = "Password SAP berhasil diperbarui melalui Bot Telegram."
+                });
+
+                await _telegramService.SendMessageWithKeyboardAsync(
+                    TelegramConfig,
+                    $"✅ <b>[PASSWORD SAP DIPERBARUI]</b>\nPC: <code>{Environment.MachineName}</code>\nPassword SAP baru telah disimpan ke konfigurasi Darbot.\n<i>(Demi keamanan, Anda dapat menghapus pesan password Anda di atas).</i>",
+                    GetMainTelegramKeyboard());
+            }
+            else
+            {
+                _awaitingNewSapPassword = true;
+                await _telegramService.SendMessageAsync(
+                    TelegramConfig,
+                    "🔑 <b>[UBAH PASSWORD SAP]</b>\nSilakan ketik &amp; kirim <b>Password SAP baru</b> Anda sekarang.\n<i>(Atau kirim <code>/batal</code> untuk membatalkan).</i>",
+                    queueIfOffline: false);
             }
         }
         else if (cmd is "/help" or "/start" or "/menu")
