@@ -835,73 +835,93 @@ public class SapGuiAutomationService : ISapAutomationService
                 var lineText = (item.LineText ?? "").Trim();
                 if (lineText.Length > 50) lineText = lineText.Substring(0, 50);
 
-                // 1. Buka T-Code (default /nF-02)
+                // 1. Maksimalkan jendela & buka T-Code (default /nF-02)
                 statusCallback?.Invoke($"[{item.ReferenceNo}] Membuka T-Code /n{tcode}...");
+                try
+                {
+                    var wnd0 = sessionType.InvokeMember("FindById", System.Reflection.BindingFlags.InvokeMethod, null, session, new object[] { "wnd[0]" });
+                    wnd0?.GetType().InvokeMember("Maximize", System.Reflection.BindingFlags.InvokeMethod, null, wnd0, null);
+                }
+                catch { }
+
                 TrySetTextIfExists(session, sessionType, "wnd[0]/tbar[0]/okcd", $"/n{tcode}");
                 SendVKey(session, sessionType, 0);
-                Thread.Sleep(1200);
+                Thread.Sleep(1000);
 
-                // 2. Isi Header Dokumen (F-02)
+                // 2. Isi Header Dokumen (F-02 sesuai rekaman asli SAP AirNav)
                 statusCallback?.Invoke($"[{item.ReferenceNo}] Mengisi Header Dokumen ({docType} / {item.CompanyCode})...");
                 TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtBKPF-BLDAT", sapDocDate);
                 TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtBKPF-BLART", string.IsNullOrWhiteSpace(docType) ? "DD" : docType.Trim());
                 TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtBKPF-BUKRS", item.CompanyCode);
                 TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtBKPF-BUDAT", sapPostDate);
                 TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtBKPF-WAERS", item.Currency);
+                TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtBKPF-WWERT", sapDocDate);
                 TrySetTextIfExists(session, sessionType, "wnd[0]/usr/txtBKPF-XBLNR", refText);
                 TrySetTextIfExists(session, sessionType, "wnd[0]/usr/txtBKPF-BKTXT", hdrText);
 
-                // 3. Baris 1: PPh Pasal 23 (Debit - PK 40) jika PPh23 > 0
-                bool hasPph = item.Pph23 > 0;
-                if (hasPph)
-                {
-                    statusCallback?.Invoke($"[{item.ReferenceNo}] Input Baris 1: PPh 23 ({item.GlPph23}) = {item.Pph23:N0}...");
-                    TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtRF05A-NEWBS", "40");
-                    TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtRF05A-NEWKO", item.GlPph23);
-                    SendVKey(session, sessionType, 0);
-                    Thread.Sleep(800);
-                    ThrowIfSapStatusBarError(session, sessionType, "Header / Baris 1 (PPh 23)");
+                // 3. Baris 1: PPh Pasal 23 (Debit - PK 40)
+                statusCallback?.Invoke($"[{item.ReferenceNo}] Input Baris 1: PPh 23 ({item.GlPph23}) = {item.Pph23:N0}...");
+                TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtRF05A-NEWBS", "40");
+                TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtRF05A-NEWKO", item.GlPph23);
+                SendVKey(session, sessionType, 0);
+                Thread.Sleep(800);
+                ThrowIfSapStatusBarError(session, sessionType, "Header / Baris 1 (PPh 23)");
 
-                    TrySetTextIfExists(session, sessionType, "wnd[0]/usr/txtBSEG-WRBTR", FormatSapAmount(item.Pph23));
-                    TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtBSEG-MWSKZ", item.TaxCodePph);
-                    TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtCOBL-PRCTR", item.ProfitCenter);
-                    TrySetTextIfExists(session, sessionType, "wnd[0]/usr/subBLOCK:SAPLKACB:1006/ctxtCOBL-PRCTR", item.ProfitCenter);
-                    TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtBSEG-SGTXT", lineText);
-                }
+                TrySetTextIfExists(session, sessionType, "wnd[0]/usr/txtBSEG-WRBTR", FormatSapAmount(item.Pph23));
+                TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtBSEG-MWSKZ", item.TaxCodePph);
+                TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtBSEG-SGTXT", lineText);
+                TrySetTextIfExists(session, sessionType, "wnd[0]/usr/subBLOCK:SAPLKACB:1016/ctxtCOBL-PRCTR", item.ProfitCenter);
+                TrySetTextIfExists(session, sessionType, "wnd[0]/usr/subBLOCK:SAPLKACB:1006/ctxtCOBL-PRCTR", item.ProfitCenter);
+                TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtCOBL-PRCTR", item.ProfitCenter);
 
-                // 4. Baris 2: Pendapatan Advance/Extend (Kredit - PK 50)
-                statusCallback?.Invoke($"[{item.ReferenceNo}] Input Baris Pendapatan ({item.GlAccount}) DPP={item.Dpp:N0} + PPN={item.Ppn:N0}...");
+                // 4. Baris 2: Pendapatan Advance/Extend (Kredit - PK 50) -> Amount = DPP
+                statusCallback?.Invoke($"[{item.ReferenceNo}] Input Baris 2: Pendapatan ({item.GlAccount}) DPP={item.Dpp:N0}...");
                 TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtRF05A-NEWBS", "50");
                 TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtRF05A-NEWKO", item.GlAccount);
                 SendVKey(session, sessionType, 0);
                 Thread.Sleep(800);
-                ThrowIfSapStatusBarError(session, sessionType, "Masuk Baris Pendapatan (PK 50)");
+                ThrowIfSapStatusBarError(session, sessionType, "Masuk Baris 2 Pendapatan (PK 50)");
 
-                // Pada F-02, nilai gross = DPP + PPN dengan Tax Code PPN (A1)
-                var revenueGross = item.Dpp + item.Ppn;
-                TrySetTextIfExists(session, sessionType, "wnd[0]/usr/txtBSEG-WRBTR", FormatSapAmount(revenueGross));
+                TrySetTextIfExists(session, sessionType, "wnd[0]/usr/txtBSEG-WRBTR", FormatSapAmount(item.Dpp));
                 TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtBSEG-MWSKZ", item.TaxCode);
-                TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtCOBL-KOSTL", item.CostCenter);
-                TrySetTextIfExists(session, sessionType, "wnd[0]/usr/subBLOCK:SAPLKACB:1006/ctxtCOBL-KOSTL", item.CostCenter);
                 TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtBSEG-SGTXT", lineText);
+                TrySetTextIfExists(session, sessionType, "wnd[0]/usr/subBLOCK:SAPLKACB:1013/ctxtCOBL-KOSTL", item.CostCenter);
+                TrySetTextIfExists(session, sessionType, "wnd[0]/usr/subBLOCK:SAPLKACB:1006/ctxtCOBL-KOSTL", item.CostCenter);
+                TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtCOBL-KOSTL", item.CostCenter);
 
-                // 5. Baris 3: Piutang Usaha Customer (Debit - PK 04 / 01)
+                // 4b. Layar Pajak (Taxes -> btn[5] -> isi BSET-FWSTE[1,0] = PPN -> Enter -> btn[13])
+                statusCallback?.Invoke($"[{item.ReferenceNo}] Input Pajak PPN = {item.Ppn:N0}...");
+                TryPressButton(session, sessionType, "wnd[0]/tbar[1]/btn[5]");
+                Thread.Sleep(800);
+                ThrowIfSapStatusBarError(session, sessionType, "Buka Layar Pajak (btn[5])");
+
+                TrySetTextIfExists(session, sessionType, "wnd[0]/usr/sub:SAPLTAX1:0300/txtBSET-FWSTE[1,0]", FormatSapAmount(item.Ppn));
+                SendVKey(session, sessionType, 0);
+                Thread.Sleep(700);
+                TryPressButton(session, sessionType, "wnd[0]/tbar[1]/btn[13]");
+                Thread.Sleep(800);
+
+                // 5. Baris 3: Piutang Usaha Customer (Debit - PK 04)
                 var custPk = string.IsNullOrWhiteSpace(customerPostingKey) ? "04" : customerPostingKey.Trim();
-                statusCallback?.Invoke($"[{item.ReferenceNo}] Input Baris Customer ({item.CustomerCode}) = {item.Amount:N0}...");
+                statusCallback?.Invoke($"[{item.ReferenceNo}] Input Baris 3: Customer ({item.CustomerCode}) = {item.Amount:N0}...");
                 TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtRF05A-NEWBS", custPk);
                 TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtRF05A-NEWKO", item.CustomerCode);
                 SendVKey(session, sessionType, 0);
                 Thread.Sleep(800);
-                ThrowIfSapStatusBarError(session, sessionType, $"Masuk Baris Customer (PK {custPk})");
+                ThrowIfSapStatusBarError(session, sessionType, $"Masuk Baris 3 Customer (PK {custPk})");
 
                 TrySetTextIfExists(session, sessionType, "wnd[0]/usr/txtBSEG-WRBTR", FormatSapAmount(item.Amount));
-                TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtBSEG-ZTERM", item.PaymentTerms);
-                TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtBSEG-ZFBDT", sapDocDate);
                 TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtBSEG-SGTXT", lineText);
+                TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtBSEG-ZFBDT", sapDocDate);
+                TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtBSEG-ZTERM", item.PaymentTerms);
 
-                // 6. Klik POST / Save (Ctrl+S = VKey 11)
-                statusCallback?.Invoke($"[{item.ReferenceNo}] Melakukan POST dokumen ke SAP...");
-                SendVKey(session, sessionType, 11);
+                // 6. Document -> Simulate (mbar/menu[0]/menu[3]) lalu POST (tbar[0]/btn[11])
+                statusCallback?.Invoke($"[{item.ReferenceNo}] Simulate & POST dokumen ke SAP...");
+                TrySelectMenu(session, sessionType, "wnd[0]/mbar/menu[0]/menu[3]");
+                Thread.Sleep(1000);
+                ThrowIfSapStatusBarError(session, sessionType, "Simulate Dokumen");
+
+                TryPressButton(session, sessionType, "wnd[0]/tbar[0]/btn[11]");
                 Thread.Sleep(1500);
 
                 // Jika muncul warning (W), tekan Enter untuk konfirmasi
@@ -986,6 +1006,16 @@ public class SapGuiAutomationService : ISapAutomationService
         {
             throw new InvalidOperationException($"Error SAP pada {stage}: {msgText}");
         }
+    }
+
+    private static void TrySelectMenu(object session, Type sessionType, string elementId)
+    {
+        try
+        {
+            var elem = sessionType.InvokeMember("FindById", System.Reflection.BindingFlags.InvokeMethod, null, session, new object[] { elementId });
+            elem?.GetType().InvokeMember("Select", System.Reflection.BindingFlags.InvokeMethod, null, elem, null);
+        }
+        catch { }
     }
 
     private static void ReleaseCom(object? comObj)
