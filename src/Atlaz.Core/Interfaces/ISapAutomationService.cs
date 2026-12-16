@@ -51,6 +51,7 @@ public interface ISapAutomationService
         SapConnectionConfig sapConfig,
         string docType = "DD",
         string customerPostingKey = "04",
+        string customerReconAccount = "1108011002",
         Action<string>? statusCallback = null,
         CancellationToken ct = default);
 }

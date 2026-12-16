@@ -755,19 +755,29 @@
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="1.4*"/>
+                                    <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="*"/>
                                 </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0" Margin="0,0,8,0">
-                                    <TextBlock Text="Doc Type SAP (Default DD):" FontSize="12" FontWeight="SemiBold" Foreground="#334155" Margin="0,0,0,4"/>
+                                <StackPanel Grid.Column="0" Margin="0,0,6,0">
+                                    <TextBlock Text="Doc Type (DD):" FontSize="11.5" FontWeight="SemiBold" Foreground="#334155" Margin="0,0,0,4"/>
                                     <TextBox Text="{Binding MyInvoiceConfig.DocType, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
                                 </StackPanel>
                                 <StackPanel Grid.Column="1" Margin="4,0,4,0">
-                                    <TextBlock Text="Customer Posting Key (04 / 01):" FontSize="12" FontWeight="SemiBold" Foreground="#334155" Margin="0,0,0,4"/>
+                                    <TextBlock Text="Cust PK (04):" FontSize="11.5" FontWeight="SemiBold" Foreground="#334155" Margin="0,0,0,4"/>
                                     <TextBox Text="{Binding MyInvoiceConfig.CustomerPostingKey, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
                                 </StackPanel>
-                                <StackPanel Grid.Column="2" Margin="8,0,0,0">
-                                    <TextBlock Text="Interval Auto-Cek (Menit):" FontSize="12" FontWeight="SemiBold" Foreground="#334155" Margin="0,0,0,4"/>
+                                <StackPanel Grid.Column="2" Margin="4,0,4,0">
+                                    <TextBlock Text="G/L Acc Line 3 (Recon):" FontSize="11.5" FontWeight="SemiBold" Foreground="#334155" Margin="0,0,0,4"/>
+                                    <TextBox Text="{Binding MyInvoiceConfig.CustomerReconAccount, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" ToolTip="G/L Account Reconciliation pada Baris 3 Customer (contoh: 1108011002)"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="3" Margin="4,0,4,0">
+                                    <TextBlock Text="Auto-Cek (Mnt):" FontSize="11.5" FontWeight="SemiBold" Foreground="#334155" Margin="0,0,0,4"/>
                                     <TextBox Text="{Binding MyInvoiceConfig.AutoPollMinutes, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="4" Margin="6,0,0,0">
+                                    <TextBlock Text="Idle Close SAP (Mnt):" FontSize="11.5" FontWeight="SemiBold" Foreground="#334155" Margin="0,0,0,4"/>
+                                    <TextBox Text="{Binding MyInvoiceConfig.SapIdleCloseMinutes, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" ToolTip="Otomatis tutup SAP GUI jika tidak ada antrean baru selama N menit"/>
                                 </StackPanel>
                             </Grid>
 

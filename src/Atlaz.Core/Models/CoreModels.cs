@@ -252,7 +252,13 @@ public partial class MyInvoiceConfig : ObservableObject
     private string _customerPostingKey = "04";
 
     [ObservableProperty]
+    private string _customerReconAccount = "1108011002";
+
+    [ObservableProperty]
     private int _autoPollMinutes = 5;
+
+    [ObservableProperty]
+    private int _sapIdleCloseMinutes = 5;
 }
 
 public class MyInvoiceSapQueueItem

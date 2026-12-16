@@ -755,6 +755,7 @@ public class SapGuiAutomationService : ISapAutomationService
         SapConnectionConfig sapConfig,
         string docType = "DD",
         string customerPostingKey = "04",
+        string customerReconAccount = "1108011002",
         Action<string>? statusCallback = null,
         CancellationToken ct = default)
     {
@@ -991,6 +992,14 @@ public class SapGuiAutomationService : ISapAutomationService
                 TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtBSEG-SGTXT", lineText);
                 TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtBSEG-ZFBDT", sapDocDate);
                 TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtBSEG-ZTERM", item.PaymentTerms);
+
+                // Ubah G/L Reconciliation Account pada Baris 3 Customer (misal 1102010001 -> 1108011002)
+                if (!string.IsNullOrWhiteSpace(customerReconAccount))
+                {
+                    var reconAcc = customerReconAccount.Trim();
+                    TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtBSEG-HKONT", reconAcc);
+                    TrySetTextIfExists(session, sessionType, "wnd[0]/usr/ctxtRF05A-HKONT", reconAcc);
+                }
 
                 // 6. Document -> Simulate (mbar/menu[0]/menu[3]) lalu POST (tbar[0]/btn[11])
                 statusCallback?.Invoke($"[{item.ReferenceNo}] Simulate & POST dokumen ke SAP...");

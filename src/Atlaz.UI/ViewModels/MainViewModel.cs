@@ -134,6 +134,7 @@ public partial class MainViewModel : ObservableObject
     private DateTime _lastPreLaunchSapDate = DateTime.MinValue;
     private DateTime _lastHeartbeatSent = DateTime.MinValue;
     private DateTime _lastMyInvoicePoll = DateTime.MinValue;
+    private DateTime _lastSapPostingActivity = DateTime.MinValue;
     private DateTime? _networkDownSince = null;
 
     public MainViewModel()
@@ -1197,6 +1198,7 @@ public partial class MainViewModel : ObservableObject
                     SapConfig,
                     docType: MyInvoiceConfig.DocType,
                     customerPostingKey: MyInvoiceConfig.CustomerPostingKey,
+                    customerReconAccount: MyInvoiceConfig.CustomerReconAccount,
                     statusCallback: (msg) => PhaseStatusText = msg);
 
                 if (postRes.Success)
@@ -1235,6 +1237,7 @@ public partial class MainViewModel : ObservableObject
 
             ProgressValue = 100;
             LastRunTime = DateTime.Now.ToString("dd MMM yyyy, HH:mm:ss");
+            _lastSapPostingActivity = DateTime.Now; // Catat aktivitas terakhir untuk Auto-Close SAP setelah idle 5 menit
             CurrentStatus = failedCount == 0 ? BotStatus.Success : (postedCount > 0 ? BotStatus.Warning : BotStatus.Error);
             StatusMessage = $"Posting MyInvoice ➔ SAP selesai: {postedCount} Sukses, {failedCount} Gagal dari {fetch.Items.Count} transaksi.";
             PhaseStatusText = StatusMessage;
@@ -1599,6 +1602,38 @@ public partial class MainViewModel : ObservableObject
             {
                 _lastMyInvoicePoll = DateTime.Now;
                 _ = RunMyInvoiceSapPostingAsync();
+            }
+
+            // 5. Opsi A: Auto-Close SAP GUI setelah idle (default 5 menit tanpa antrean posting baru) agar hemat RAM
+            if (TelegramConfig.AutoCloseSapAfterSync &&
+                !IsRunning &&
+                _lastSapPostingActivity != DateTime.MinValue)
+            {
+                var idleLimit = Math.Max(1, MyInvoiceConfig.SapIdleCloseMinutes);
+                if ((DateTime.Now - _lastSapPostingActivity).TotalMinutes >= idleLimit)
+                {
+                    _lastSapPostingActivity = DateTime.MinValue;
+                    if (_watchdogService.IsSapRunning())
+                    {
+                        var closeRes = _watchdogService.TryCloseSap();
+                        ExecutionHistory.Insert(0, new ExecutionHistoryItem
+                        {
+                            Timestamp = DateTime.Now,
+                            Step = $"Auto-Close SAP (Idle {idleLimit} mnt)",
+                            FileName = "-",
+                            RecordCount = 0,
+                            Status = BotStatus.Success,
+                            Message = closeRes.Message
+                        });
+
+                        if (TelegramConfig.IsEnabled)
+                        {
+                            await _telegramService.SendMessageAsync(
+                                TelegramConfig,
+                                $"💤 <b>[AUTO-CLOSE SAP GUI]</b>\nPC: <code>{Environment.MachineName}</code>\nTidak ada antrean posting baru selama {idleLimit} menit. SAP GUI ditutup otomatis agar RAM server hemat.");
+                        }
+                    }
+                }
             }
         }
         catch
