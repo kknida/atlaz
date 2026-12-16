@@ -769,7 +769,19 @@ public class SapGuiAutomationService : ISapAutomationService
 
             try
             {
-                statusCallback?.Invoke($"[{item.ReferenceNo}] Menghubungkan ke sesi SAP GUI...");
+                statusCallback?.Invoke($"[{item.ReferenceNo}] Memeriksa & menghubungkan ke SAP GUI...");
+
+                // 0. Pastikan SAP Logon berjalan; jika belum, buka otomatis
+                if (Process.GetProcessesByName("saplogon").Length == 0 && Process.GetProcessesByName("saplgpad").Length == 0)
+                {
+                    var sapExe = FindSapLogonPath();
+                    if (!string.IsNullOrEmpty(sapExe))
+                    {
+                        statusCallback?.Invoke($"[{item.ReferenceNo}] Membuka SAP Logon secara otomatis...");
+                        Process.Start(new ProcessStartInfo { FileName = sapExe, UseShellExecute = true });
+                        Thread.Sleep(4000);
+                    }
+                }
 
                 var rotType = Type.GetTypeFromProgID("SapROTWr.SapROTWrapper")
                     ?? throw new InvalidOperationException("Komponen SAP GUI Scripting (SapROTWr.SapROTWrapper) tidak ditemukan di PC ini.");
@@ -788,20 +800,25 @@ public class SapGuiAutomationService : ISapAutomationService
 
                 if (sapRotObj == null)
                 {
-                    throw new InvalidOperationException("SAP Logon belum terbuka atau Scripting belum diaktifkan.");
+                    throw new InvalidOperationException("SAP Logon belum terbuka atau Scripting belum diaktifkan di SAP GUI Options.");
                 }
 
                 sapGuiApp = sapRotObj.GetType().InvokeMember("GetScriptingEngine", System.Reflection.BindingFlags.InvokeMethod, null, sapRotObj, null)
-                    ?? throw new InvalidOperationException("SAP GUI Scripting Engine tidak aktif (pastikan sapgui/user_scripting=TRUE).");
+                    ?? throw new InvalidOperationException("SAP GUI Scripting Engine tidak aktif (pastikan sapgui/user_scripting=TRUE di server SAP).");
 
-                // Cari sesi SAP aktif yang sudah terbuka
-                var appChildren = sapGuiApp.GetType().InvokeMember("Children", System.Reflection.BindingFlags.GetProperty, null, sapGuiApp, null);
+                var appType = sapGuiApp.GetType();
+                var appChildren = appType.InvokeMember("Children", System.Reflection.BindingFlags.GetProperty, null, sapGuiApp, null);
                 int cCount = 0;
                 if (appChildren != null)
                 {
-                    cCount = (int)appChildren.GetType().InvokeMember("Count", System.Reflection.BindingFlags.GetProperty, null, appChildren, null)!;
+                    try
+                    {
+                        cCount = (int)appChildren.GetType().InvokeMember("Count", System.Reflection.BindingFlags.GetProperty, null, appChildren, null)!;
+                    }
+                    catch { }
                 }
 
+                // 1a. Pindai semua koneksi & sesi yang sudah terbuka
                 for (int c = 0; c < cCount && session == null; c++)
                 {
                     try
@@ -819,12 +836,72 @@ public class SapGuiAutomationService : ISapAutomationService
                     catch { }
                 }
 
+                // 1b. Jika belum ada sesi terbuka, otomatis buka koneksi ke SystemId dari Konfigurasi SAP
+                if (session == null && !string.IsNullOrWhiteSpace(sapConfig.SystemId))
+                {
+                    statusCallback?.Invoke($"[{item.ReferenceNo}] Tidak ada sesi aktif (Koneksi={cCount}). Membuka koneksi SAP '{sapConfig.SystemId}'...");
+                    try
+                    {
+                        connection = appType.InvokeMember("OpenConnection", System.Reflection.BindingFlags.InvokeMethod, null, sapGuiApp, new object[] { sapConfig.SystemId, true });
+                        if (connection != null)
+                        {
+                            var connType = connection.GetType();
+                            for (int w = 1; w <= 12 && session == null; w++)
+                            {
+                                Thread.Sleep(800);
+                                try
+                                {
+                                    var ch = connType.InvokeMember("Children", System.Reflection.BindingFlags.GetProperty, null, connection, null);
+                                    if (ch != null)
+                                    {
+                                        int sc = (int)ch.GetType().InvokeMember("Count", System.Reflection.BindingFlags.GetProperty, null, ch, null)!;
+                                        if (sc > 0)
+                                        {
+                                            session = ch.GetType().InvokeMember("Item", System.Reflection.BindingFlags.InvokeMethod, null, ch, new object[] { 0 });
+                                        }
+                                    }
+                                }
+                                catch { }
+                            }
+                        }
+                    }
+                    catch (Exception exOpen)
+                    {
+                        var inner = exOpen.InnerException?.Message ?? exOpen.Message;
+                        throw new InvalidOperationException($"Gagal membuka koneksi SAP '{sapConfig.SystemId}' (Koneksi terbuka={cCount}). Detail: {inner}");
+                    }
+                }
+
                 if (session == null)
                 {
-                    throw new InvalidOperationException("Belum ada sesi SAP GUI yang terbuka/login. Silakan pastikan SAP Logon sudah aktif.");
+                    throw new InvalidOperationException(
+                        $"Tidak ada sesi SAP GUI Scripting yang terdeteksi (Koneksi={cCount}). " +
+                        "Pastikan: (1) Sudah login ke SAP GUI, (2) 'Enable scripting' aktif di SAP Options & hapus centang 'Notify when a script attaches', " +
+                        "(3) Parameter server sapgui/user_scripting=TRUE sudah aktif oleh tim IT SAP, (4) Privilege Darbot & SAP sama.");
                 }
 
                 var sessionType = session.GetType();
+
+                // 1c. Jika masih di layar login SAP, otomatis login dengan Konfigurasi SAP
+                bool isLoginScreen = false;
+                try
+                {
+                    var userBox = sessionType.InvokeMember("FindById", System.Reflection.BindingFlags.InvokeMethod, null, session, new object[] { "wnd[0]/usr/txtRSYST-BNAME" });
+                    isLoginScreen = userBox != null;
+                }
+                catch { }
+
+                if (isLoginScreen)
+                {
+                    statusCallback?.Invoke($"[{item.ReferenceNo}] Login otomatis ke SAP (Client {sapConfig.Client}, User {sapConfig.Username})...");
+                    FindAndSetText(session, sessionType, "wnd[0]/usr/txtRSYST-MANDT", sapConfig.Client);
+                    FindAndSetText(session, sessionType, "wnd[0]/usr/txtRSYST-BNAME", sapConfig.Username);
+                    FindAndSetText(session, sessionType, "wnd[0]/usr/pwdRSYST-BCODE", sapConfig.EncryptedPassword);
+                    FindAndSetText(session, sessionType, "wnd[0]/usr/txtRSYST-LANGU", "EN");
+                    SendVKey(session, sessionType, 0);
+                    Thread.Sleep(2500);
+                    HandleMultiLogonPopupIfAny(session, sessionType);
+                }
                 var tcode = string.IsNullOrWhiteSpace(item.Tcode) ? "F-02" : item.Tcode.Trim().ToUpperInvariant();
                 var sapDocDate = ToSapDate(item.DocumentDate);
                 var sapPostDate = ToSapDate(item.PostingDate);
@@ -1014,6 +1091,33 @@ public class SapGuiAutomationService : ISapAutomationService
         {
             var elem = sessionType.InvokeMember("FindById", System.Reflection.BindingFlags.InvokeMethod, null, session, new object[] { elementId });
             elem?.GetType().InvokeMember("Select", System.Reflection.BindingFlags.InvokeMethod, null, elem, null);
+        }
+        catch { }
+    }
+
+    private static string? FindSapLogonPath()
+    {
+        var candidates = new[]
+        {
+            @"C:\Program Files (x86)\SAP\FrontEnd\SAPgui\saplogon.exe",
+            @"C:\Program Files\SAP\FrontEnd\SAPgui\saplogon.exe",
+            @"C:\Program Files (x86)\SAP\FrontEnd\SAPgui\saplgpad.exe",
+            @"C:\Program Files\SAP\FrontEnd\SAPgui\saplgpad.exe"
+        };
+        return candidates.FirstOrDefault(File.Exists);
+    }
+
+    private static void HandleMultiLogonPopupIfAny(object session, Type sessionType)
+    {
+        try
+        {
+            var popup = sessionType.InvokeMember("FindById", System.Reflection.BindingFlags.InvokeMethod, null, session, new object[] { "wnd[1]" });
+            if (popup != null)
+            {
+                TrySelectRadio(session, sessionType, "wnd[1]/usr/radMULTI_LOGON_OPT2");
+                SendVKey(session, sessionType, 0);
+                Thread.Sleep(1000);
+            }
         }
         catch { }
     }
