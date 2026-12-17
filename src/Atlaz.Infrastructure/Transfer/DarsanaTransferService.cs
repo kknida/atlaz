@@ -119,41 +119,12 @@ public class DarsanaTransferService : ITransferService
 
             var importUrl = $"{baseUrl}/api/sap/import";
 
-            // 2. Pilih Metode Pengiriman
-            if (string.Equals(config.TransferProtocol, "API_GZIP", StringComparison.OrdinalIgnoreCase))
-            {
-                statusCallback?.Invoke("Mengompresi data (GZip + Base64 JSON + HMAC-SHA256) agar bebas blokir WAF...");
-                var gzipResult = await SendGzipBase64PayloadAsync(importUrl, token, validationResult);
-
-                if (gzipResult.Success)
-                {
-                    result.Success = true;
-                    result.RowsImportedOnServer = gzipResult.RowsImported;
-                    result.Message = gzipResult.Message;
-                }
-                else if (gzipResult.StatusCode == 422)
-                {
-                    // Fallback otomatis ke Multipart jika endpoint darsana belum di-update untuk menerima payload_b64
-                    statusCallback?.Invoke("Endpoint meminta format Multipart CSV, mengirim ulang dengan mode kompatibilitas...");
-                    var mpResult = await SendMultipartCsvAsync(importUrl, token, validationResult);
-                    result.Success = mpResult.Success;
-                    result.RowsImportedOnServer = mpResult.RowsImported;
-                    result.Message = mpResult.Message;
-                }
-                else
-                {
-                    result.Success = false;
-                    result.Message = gzipResult.Message;
-                }
-            }
-            else
-            {
-                statusCallback?.Invoke("Mengunggah file CSV ke /api/sap/import Web Darsana...");
-                var mpResult = await SendMultipartCsvAsync(importUrl, token, validationResult);
-                result.Success = mpResult.Success;
-                result.RowsImportedOnServer = mpResult.RowsImported;
-                result.Message = mpResult.Message;
-            }
+            // 2. Kirim Multipart CSV langsung ke /api/sap/import (via HTTPS Cloudflare)
+            statusCallback?.Invoke("Mengunggah file CSV ke /api/sap/import Web Darsana (HTTPS)...");
+            var mpResult = await SendMultipartCsvAsync(importUrl, token, validationResult);
+            result.Success = mpResult.Success;
+            result.RowsImportedOnServer = mpResult.RowsImported;
+            result.Message = mpResult.Message;
 
             // 3. Arsipkan file CSV lokal & kirim Heartbeat akhir
             if (result.Success)
@@ -334,17 +305,99 @@ public class DarsanaTransferService : ITransferService
         WebDarsanaConfig config,
         Action<string>? statusCallback = null)
     {
-        return await Task.Run(() =>
+        var result = new TransferResult
         {
-            var result = new TransferResult
+            ProtocolUsed = "API"
+        };
+
+        try
+        {
+            if (string.IsNullOrWhiteSpace(localFilePath) || !File.Exists(localFilePath))
             {
-                ProtocolUsed = "API"
+                result.Success = false;
+                result.Message = $"File tidak ditemukan: {localFilePath}";
+                return result;
+            }
+
+            var baseUrl = (config.DashboardUrl ?? string.Empty).Trim().TrimEnd('/');
+            var token = !string.IsNullOrWhiteSpace(config.ApiToken)
+                ? config.ApiToken.Trim()
+                : config.EncryptedPasswordOrToken.Trim();
+
+            if (string.IsNullOrWhiteSpace(baseUrl))
+            {
+                result.Success = false;
+                result.Message = "URL Web Darsana kosong. Harap isi URL di menu Konfigurasi Sistem.";
+                return result;
+            }
+
+            if (string.IsNullOrWhiteSpace(token))
+            {
+                result.Success = false;
+                result.Message = "API Bearer Token (SAP_IMPORT_TOKEN) belum diisi di menu Konfigurasi Sistem.";
+                return result;
+            }
+
+            var fileName = Path.GetFileName(localFilePath);
+            var ext = Path.GetExtension(localFilePath).ToLowerInvariant();
+            var importUrl = $"{baseUrl}/api/sap/import";
+
+            statusCallback?.Invoke($"Mengunggah {fileName} via REST API Web (HTTPS)...");
+
+            byte[] fileBytes;
+            using (var fs = new FileStream(localFilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            {
+                using var ms = new MemoryStream();
+                await fs.CopyToAsync(ms);
+                fileBytes = ms.ToArray();
+            }
+
+            using var content = new MultipartFormDataContent();
+            var fileContent = new ByteArrayContent(fileBytes);
+            string mimeType = ext switch
+            {
+                ".csv" => "text/csv",
+                ".xls" => "application/vnd.ms-excel",
+                ".xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                _ => "application/octet-stream"
             };
+            fileContent.Headers.ContentType = new MediaTypeHeaderValue(mimeType);
+            content.Add(fileContent, "file", fileName);
+
+            using var req = new HttpRequestMessage(HttpMethod.Post, importUrl);
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            req.Content = content;
+
+            using var resp = await _httpClient.SendAsync(req);
+            var respText = await resp.Content.ReadAsStringAsync();
+
+            if (resp.IsSuccessStatusCode)
+            {
+                int rows = ParseRowsImportedFromResponse(respText, 0);
+                result.Success = true;
+                result.RowsImportedOnServer = rows;
+                result.ArchivedFilePath = ArchiveLocalCsvFile(localFilePath);
+                result.Message = $"Upload API Sukses: {fileName} ({rows} baris diimpor ke Web Darsana)";
+                return result;
+            }
+
+            if ((int)resp.StatusCode == 401)
+            {
+                result.Success = false;
+                result.Message = "Token API ditolak (HTTP 401 Unauthorized). Periksa SAP_IMPORT_TOKEN di Konfigurasi Sistem.";
+                return result;
+            }
 
             result.Success = false;
-            result.Message = "Unggah file Excel Stream2 langsung melalui API belum didukung. Silakan gunakan protokol FTP (Port 21) atau SFTP (Port 22) di Pengaturan.";
+            result.Message = $"Upload API {fileName} Gagal (HTTP {(int)resp.StatusCode}): {Truncate(respText, 200)}";
             return result;
-        });
+        }
+        catch (Exception ex)
+        {
+            result.Success = false;
+            result.Message = $"Gagal upload {Path.GetFileName(localFilePath)} via API: {ex.Message}";
+            return result;
+        }
     }
 }
 
