@@ -134,7 +134,10 @@ public partial class MainViewModel : ObservableObject
     private DateTime _lastTriggerDate = DateTime.MinValue;
     private DateTime _lastPreLaunchSapDate = DateTime.MinValue;
     private DateTime _lastHeartbeatSent = DateTime.MinValue;
+    private DateTime _heartbeatBackoffUntil = DateTime.MinValue;
     private DateTime _lastMyInvoicePoll = DateTime.MinValue;
+    private DateTime _myInvoiceBackoffUntil = DateTime.MinValue;
+    private DateTime _lastMyInvoiceErrorAlertTime = DateTime.MinValue;
     private DateTime _lastSapPostingActivity = DateTime.MinValue;
     private DateTime? _networkDownSince = null;
 
@@ -173,10 +176,10 @@ public partial class MainViewModel : ObservableObject
         _schedulerTimer.Start();
         UpdateNextScheduleTimeDisplay();
 
-        // Inisialisasi health monitor timer (cek jaringan, Heartbeat, & tombol "Refresh SAP" Web Darsana tiap 30 detik)
+        // Inisialisasi health monitor timer (cek jaringan, Heartbeat 3 mnt, & Auto-Poll aman tiap 60 detik)
         _healthMonitorTimer = new System.Windows.Threading.DispatcherTimer
         {
-            Interval = TimeSpan.FromSeconds(30)
+            Interval = TimeSpan.FromSeconds(60)
         };
         _healthMonitorTimer.Tick += OnHealthMonitorTick;
         _healthMonitorTimer.Start();
@@ -1144,6 +1147,9 @@ public partial class MainViewModel : ObservableObject
             var fetch = await _myInvoiceSapService.FetchQueueAsync(MyInvoiceConfig);
             if (!fetch.Success)
             {
+                // Auto-backoff 15 menit jika koneksi gagal agar tidak memicu blokir firewall hosting
+                _myInvoiceBackoffUntil = DateTime.Now.AddMinutes(15);
+
                 CurrentStatus = BotStatus.Error;
                 StatusMessage = fetch.Message;
                 PhaseStatusText = fetch.Message;
@@ -1157,15 +1163,24 @@ public partial class MainViewModel : ObservableObject
                     FileName = "-",
                     RecordCount = 0,
                     Status = BotStatus.Error,
-                    Message = fetch.Message
+                    Message = $"{fetch.Message} (Jeda otomatis 15 menit)"
                 });
 
-                if (TelegramConfig.IsEnabled)
+                // Anti-spam Telegram: kirim alert error koneksi maksimal 1 kali per 30 menit
+                if (TelegramConfig.IsEnabled && (DateTime.Now - _lastMyInvoiceErrorAlertTime).TotalMinutes >= 30)
                 {
-                    await _telegramService.SendMessageAsync(TelegramConfig, $"❌ <b>[MYINVOICE ➔ SAP GAGAL]</b>\n{System.Net.WebUtility.HtmlEncode(fetch.Message)}", queueIfOffline: false);
+                    _lastMyInvoiceErrorAlertTime = DateTime.Now;
+                    await _telegramService.SendMessageAsync(
+                        TelegramConfig,
+                        $"❌ <b>[MYINVOICE ➔ SAP GAGAL]</b>\n{System.Net.WebUtility.HtmlEncode(fetch.Message)}\n\n<i>Darbot otomatis jeda 15 menit agar ramah firewall hosting (alert berikutnya maks. 30 menit lagi).</i>",
+                        queueIfOffline: false);
                 }
                 return;
             }
+
+            // Koneksi sukses: reset backoff & cooldown error
+            _myInvoiceBackoffUntil = DateTime.MinValue;
+            _lastMyInvoiceErrorAlertTime = DateTime.MinValue;
 
             if (fetch.Items.Count == 0)
             {
@@ -1660,11 +1675,12 @@ public partial class MainViewModel : ObservableObject
             // 3. Kirim sinyal Heartbeat ke server hosting tiap 3 menit (deteksi PC mati mendadak / offline)
             await SendHeartbeatIfDueAsync(force: false);
 
-            // 4. Auto-poll antrean MyInvoice -> SAP jika fitur diaktifkan dan bot sedang idle
+            // 4. Auto-poll antrean MyInvoice -> SAP (minimal 5 menit agar aman dari blokir firewall hosting + hormati backoff 15 menit)
             if (MyInvoiceConfig.IsEnabled &&
                 !IsRunning &&
+                DateTime.Now >= _myInvoiceBackoffUntil &&
                 !string.IsNullOrWhiteSpace(MyInvoiceConfig.ApiToken) &&
-                (DateTime.Now - _lastMyInvoicePoll).TotalMinutes >= Math.Max(1, MyInvoiceConfig.AutoPollMinutes))
+                (DateTime.Now - _lastMyInvoicePoll).TotalMinutes >= Math.Max(5, MyInvoiceConfig.AutoPollMinutes))
             {
                 _lastMyInvoicePoll = DateTime.Now;
                 _ = RunMyInvoiceSapPostingAsync();
@@ -1713,7 +1729,11 @@ public partial class MainViewModel : ObservableObject
         if (string.IsNullOrWhiteSpace(DarsanaConfig.DashboardUrl))
             return;
 
-        if (!force && (DateTime.Now - _lastHeartbeatSent).TotalSeconds < 25)
+        if (!force && DateTime.Now < _heartbeatBackoffUntil)
+            return;
+
+        // Interval Heartbeat 3 menit (ramah firewall shared hosting, tetap jauh di bawah timeout 15 menit)
+        if (!force && (DateTime.Now - _lastHeartbeatSent).TotalMinutes < 3)
             return;
 
         var res = await _telegramService.SendHeartbeatAsync(
@@ -1725,6 +1745,12 @@ public partial class MainViewModel : ObservableObject
         if (res.Ok)
         {
             _lastHeartbeatSent = DateTime.Now;
+            _heartbeatBackoffUntil = DateTime.MinValue;
+        }
+        else
+        {
+            // Jika gagal hubungi hosting, jeda 10 menit agar tidak menembak berulang
+            _heartbeatBackoffUntil = DateTime.Now.AddMinutes(10);
         }
 
         // Jika admin klik tombol "Refresh SAP" di halaman /finance Web Darsana, langsung jalankan Upload SAP Saja!

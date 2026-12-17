@@ -9,10 +9,17 @@ namespace Atlaz.Infrastructure.Notification;
 
 public class TelegramNotificationService : ITelegramNotificationService
 {
-    private static readonly HttpClient _httpClient = new()
+    private static readonly HttpClient _httpClient = CreateHttpClient();
+
+    private static HttpClient CreateHttpClient()
     {
-        Timeout = TimeSpan.FromSeconds(15)
-    };
+        var client = new HttpClient
+        {
+            Timeout = TimeSpan.FromSeconds(15)
+        };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 Darbot/1.0");
+        return client;
+    }
 
     private readonly string _queueFilePath;
     private readonly SemaphoreSlim _queueLock = new(1, 1);
