@@ -29,4 +29,26 @@ public interface IMyInvoiceSapService
         int invoiceId,
         string errorMessage,
         CancellationToken ct = default);
+
+    /// <summary>
+    /// Memicu tarik data dari Web Stream di MyInvoice (Advance/Extend) melalui API.
+    /// </summary>
+    Task<MyInvoiceStreamSyncResult> SyncStreamAsync(
+        MyInvoiceConfig config,
+        string? startDate = null,
+        string? endDate = null,
+        CancellationToken ct = default);
+
+    /// <summary>
+    /// Unggah 1 file surat permohonan dan tempelkan massal ke seluruh flight yang cocok (Lokasi + Operator + Periode).
+    /// </summary>
+    Task<MyInvoiceAttachLetterResult> AttachLetterBulkAsync(
+        MyInvoiceConfig config,
+        byte[] fileBytes,
+        string fileName,
+        string location,
+        string? airline = null,
+        string? startDate = null,
+        string? endDate = null,
+        CancellationToken ct = default);
 }

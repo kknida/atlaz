@@ -142,6 +142,7 @@ public partial class MainViewModel : ObservableObject
     private DateTime _lastSapPostingActivity = DateTime.MinValue;
     private DateTime _lastMyInvoiceBackupDate = DateTime.MinValue;
     private bool _isRunningBackup = false;
+    private bool _isRunningMyInvoiceStreamSync = false;
     private DateTime? _networkDownSince = null;
 
     public MainViewModel()
@@ -1345,15 +1346,19 @@ public partial class MainViewModel : ObservableObject
         _isPollingTelegram = true;
         try
         {
-            var commands = await _telegramService.PollAuthorizedCommandsAsync(TelegramConfig);
+            var (commands, documents) = await _telegramService.PollAuthorizedUpdatesAsync(TelegramConfig);
             foreach (var rawCmd in commands)
             {
                 await HandleTelegramCommandAsync(rawCmd);
             }
+            foreach (var doc in documents)
+            {
+                await HandleTelegramDocumentAsync(doc);
+            }
         }
         catch
         {
-            // Abaikan error polling sementara
+            // Abaikan error sementara saat polling
         }
         finally
         {
@@ -1361,14 +1366,137 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
+    private static string? NormalizeTelegramDate(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var clean = raw.Trim();
+        var formats = new[] { "dd-MM-yyyy", "d-M-yyyy", "dd/MM/yyyy", "d/M/yyyy", "yyyy-MM-dd", "yyyy/MM/dd" };
+        if (DateTime.TryParseExact(clean, formats, System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.None, out var dt))
+        {
+            return dt.ToString("yyyy-MM-dd");
+        }
+        return clean;
+    }
+
+    private async Task HandleTelegramDocumentAsync(TelegramIncomingDocument doc)
+    {
+        var caption = (doc.Caption ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(caption))
+        {
+            await _telegramService.SendMessageWithKeyboardAsync(
+                TelegramConfig,
+                "⚠️ <b>Caption belum diisi!</b>\nUntuk menempelkan surat massal ke MyInvoice, kirim ulang file dengan format caption:\n\n" +
+                "• <code>WADY | Private | 11-12-2026 20-12-2026</code>\n" +
+                "• <code>WADY | Lion</code> <i>(otomatis periode 10-harian aktif)</i>\n" +
+                "• <code>WADY</code> <i>(semua operator di WADY)</i>",
+                GetMainTelegramKeyboard());
+            return;
+        }
+
+        // Parse format: LOKASI | OPERATOR | DD-MM-YYYY DD-MM-YYYY (atau YYYY-MM-DD)
+        var segments = caption.Split('|').Select(s => s.Trim()).ToArray();
+        var location = segments.Length > 0 ? segments[0].ToUpperInvariant() : string.Empty;
+        string? airline = segments.Length > 1 && !string.IsNullOrWhiteSpace(segments[1]) ? segments[1] : null;
+        string? startDate = null;
+        string? endDate = null;
+
+        if (segments.Length > 2 && !string.IsNullOrWhiteSpace(segments[2]))
+        {
+            var dateParts = segments[2].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (dateParts.Length >= 2)
+            {
+                startDate = NormalizeTelegramDate(dateParts[0]);
+                endDate = NormalizeTelegramDate(dateParts[1]);
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(location))
+        {
+            await _telegramService.SendMessageAsync(TelegramConfig, "⚠️ Kode lokasi (contoh: <code>WADY</code>) tidak terbaca dari caption.", queueIfOffline: false);
+            return;
+        }
+
+        await _telegramService.SendMessageAsync(
+            TelegramConfig,
+            $"📎 Menerima file <code>{System.Net.WebUtility.HtmlEncode(doc.FileName)}</code>...\n" +
+            $"Mengunggah &amp; menempelkan massal ke <b>{System.Net.WebUtility.HtmlEncode(location)}</b>" +
+            (!string.IsNullOrWhiteSpace(airline) ? $" | Operator: <b>{System.Net.WebUtility.HtmlEncode(airline)}</b>" : "") + "...",
+            queueIfOffline: false);
+
+        var dl = await _telegramService.DownloadFileAsync(TelegramConfig, doc.FileId);
+        if (!dl.Success || dl.Bytes.Length == 0)
+        {
+            await _telegramService.SendMessageWithKeyboardAsync(
+                TelegramConfig,
+                $"❌ Gagal mengunduh file dari Telegram: {System.Net.WebUtility.HtmlEncode(dl.Message)}",
+                GetMainTelegramKeyboard());
+            return;
+        }
+
+        var res = await _myInvoiceSapService.AttachLetterBulkAsync(
+            MyInvoiceConfig, dl.Bytes, doc.FileName, location, airline, startDate, endDate);
+
+        ExecutionHistory.Insert(0, new ExecutionHistoryItem
+        {
+            Timestamp = DateTime.Now,
+            Step = "Telegram (Upload Surat Massal)",
+            FileName = doc.FileName,
+            RecordCount = res.UpdatedCount,
+            Status = res.Success ? BotStatus.Success : BotStatus.Error,
+            Message = res.Message
+        });
+
+        StatusMessage = res.Success ? $"✅ {res.Message}" : $"❌ {res.Message}";
+
+        if (res.Success)
+        {
+            var periodInfo = !string.IsNullOrEmpty(res.StartDate) && !string.IsNullOrEmpty(res.EndDate)
+                ? $"{res.StartDate} s.d. {res.EndDate}"
+                : "Periode 10-harian aktif";
+
+            await _telegramService.SendMessageWithKeyboardAsync(
+                TelegramConfig,
+                $"✅ <b>[UPLOAD SURAT MASSAL BERHASIL]</b>\n" +
+                $"• File: <code>{System.Net.WebUtility.HtmlEncode(doc.FileName)}</code>\n" +
+                $"• Lokasi: <b>{System.Net.WebUtility.HtmlEncode(location)}</b>\n" +
+                (!string.IsNullOrWhiteSpace(airline) ? $"• Operator: <b>{System.Net.WebUtility.HtmlEncode(airline)}</b>\n" : "") +
+                $"• Periode: <code>{System.Net.WebUtility.HtmlEncode(periodInfo)}</code>\n" +
+                $"• Ditempelkan ke: <b>{res.UpdatedCount} penerbangan sekaligus!</b>",
+                GetMainTelegramKeyboard());
+        }
+        else
+        {
+            await _telegramService.SendMessageWithKeyboardAsync(
+                TelegramConfig,
+                $"❌ <b>[UPLOAD SURAT MASSAL GAGAL]</b>\nDetail: {System.Net.WebUtility.HtmlEncode(res.Message)}",
+                GetMainTelegramKeyboard());
+        }
+    }
+
     private static string[][] GetMainTelegramKeyboard() => new[]
     {
-        new[] { "📊 Cek Status", "🚀 Upload Semua" },
-        new[] { "📑 Upload SAP", "✈️ Upload Movement" },
-        new[] { "🛫 Upload Enroute", "🏢 Upload Terminal" },
-        new[] { "📄 Post MyInvoice ➔ SAP", "💾 Backup MyInvoice" },
-        new[] { "⚡ Nyalakan PC (Daftar)", "🔑 Ubah Password SAP" },
-        new[] { "🔄 Menu Utama" }
+        new[] { "📄 Menu MyInvoice", "🌐 Menu Darsana" },
+        new[] { "🖥️ Cek Server / SAP", "⚡ Nyalakan PC" }
+    };
+
+    private static string[][] GetMyInvoiceTelegramKeyboard() => new[]
+    {
+        new[] { "📥 Tarik Stream MyInvoice", "📄 Post MyInvoice ➔ SAP" },
+        new[] { "💾 Backup MyInvoice", "⬅️ Kembali ke Menu Utama" }
+    };
+
+    private static string[][] GetDarsanaTelegramKeyboard() => new[]
+    {
+        new[] { "🚀 Upload Semua", "📑 Upload SAP" },
+        new[] { "✈️ Upload Movement", "🛫 Upload Enroute" },
+        new[] { "🏢 Upload Terminal", "⬅️ Kembali ke Menu Utama" }
+    };
+
+    private static string[][] GetServerTelegramKeyboard() => new[]
+    {
+        new[] { "📊 Cek Status", "🔑 Ubah Password SAP" },
+        new[] { "⬅️ Kembali ke Menu Utama" }
     };
 
     private string[][] GetWakeOnLanTelegramKeyboard()
@@ -1428,14 +1556,18 @@ public partial class MainViewModel : ObservableObject
         }
 
         // Mapping tombol shortcut keyboard Telegram ke perintah internal
-        if (trimmed == "📊 Cek Status") trimmed = "/status";
+        if (trimmed == "📄 Menu MyInvoice") trimmed = "/menu_myinvoice";
+        else if (trimmed == "🌐 Menu Darsana") trimmed = "/menu_darsana";
+        else if (trimmed == "🖥️ Cek Server / SAP") trimmed = "/menu_server";
+        else if (trimmed == "⚡ Nyalakan PC" || trimmed == "⚡ Nyalakan PC (Daftar)") trimmed = "/listpc";
+        else if (trimmed == "📊 Cek Status") trimmed = "/status";
         else if (trimmed == "🚀 Upload Semua") trimmed = "/sync";
         else if (trimmed == "📑 Upload SAP") trimmed = "/sap";
         else if (trimmed == "✈️ Upload Movement") trimmed = "/movement";
         else if (trimmed == "🛫 Upload Enroute") trimmed = "/enroute";
         else if (trimmed == "🏢 Upload Terminal") trimmed = "/terminal";
-        else if (trimmed == "⚡ Nyalakan PC (Daftar)") trimmed = "/listpc";
         else if (trimmed == "📄 Post MyInvoice ➔ SAP") trimmed = "/postinvoice";
+        else if (trimmed == "📥 Tarik Stream MyInvoice") trimmed = "/tarikstream";
         else if (trimmed == "💾 Backup MyInvoice") trimmed = "/backup";
         else if (trimmed == "🔑 Ubah Password SAP") trimmed = "/setpasssap";
         else if (trimmed == "🔄 Menu Utama" || trimmed == "⬅️ Kembali ke Menu Utama") trimmed = "/menu";
@@ -1452,7 +1584,31 @@ public partial class MainViewModel : ObservableObject
 
         var cmd = parts[0].ToLowerInvariant().Split('@')[0]; // dukung format /wake@namabot
 
-        if (cmd is "/wake" or "/wol" or "/nyalakan")
+        if (cmd is "/menu_myinvoice")
+        {
+            await _telegramService.SendMessageWithKeyboardAsync(
+                TelegramConfig,
+                "📄 <b>[MENU MYINVOICE]</b>\nPilih aksi di bawah ini:\n\n<i>💡 Tip Upload Surat Massal: kirim file PDF/foto dengan caption</i>\n<code>WADY | Private | 11-12-2026 20-12-2026</code>",
+                GetMyInvoiceTelegramKeyboard());
+            return;
+        }
+        else if (cmd is "/menu_darsana")
+        {
+            await _telegramService.SendMessageWithKeyboardAsync(
+                TelegramConfig,
+                "🌐 <b>[MENU WEB DARSANA]</b>\nPilih modul data yang ingin diunduh &amp; diunggah ke Darsana:",
+                GetDarsanaTelegramKeyboard());
+            return;
+        }
+        else if (cmd is "/menu_server")
+        {
+            await _telegramService.SendMessageWithKeyboardAsync(
+                TelegramConfig,
+                "🖥️ <b>[MENU CEK SERVER &amp; SAP]</b>\nPilih aksi untuk memantau status atau mengubah password SAP:",
+                GetServerTelegramKeyboard());
+            return;
+        }
+        else if (cmd is "/wake" or "/wol" or "/nyalakan")
         {
             string targetMac = TelegramConfig.WakeOnLanMacAddress;
             string targetLabel = "Default";
@@ -1577,6 +1733,24 @@ public partial class MainViewModel : ObservableObject
             {
                 await _telegramService.SendMessageAsync(TelegramConfig, "📄 Perintah diterima! Mengecek antrean <b>MyInvoice ➔ Post ke SAP</b>...", queueIfOffline: false);
                 _ = RunMyInvoiceSapPostingAsync();
+            }
+        }
+        else if (cmd is "/tarikstream" or "/syncstream" or "/streammyinvoice")
+        {
+            if (_isRunningMyInvoiceStreamSync)
+            {
+                await _telegramService.SendMessageAsync(TelegramConfig, "⏳ Proses Tarik Data Stream MyInvoice sedang berjalan. Mohon tunggu selesai.", queueIfOffline: false);
+            }
+            else
+            {
+                string? startDate = parts.Length > 1 ? NormalizeTelegramDate(parts[1]) : null;
+                string? endDate = parts.Length > 2 ? NormalizeTelegramDate(parts[2]) : null;
+                var periodLabel = !string.IsNullOrEmpty(startDate) && !string.IsNullOrEmpty(endDate)
+                    ? $" ({startDate} s.d. {endDate})"
+                    : " (periode 10-harian aktif)";
+
+                await _telegramService.SendMessageAsync(TelegramConfig, $"📥 Perintah diterima! Menarik data <b>Web Stream ke MyInvoice</b>{periodLabel}...", queueIfOffline: false);
+                _ = ExecuteMyInvoiceStreamSyncAsync(startDate, endDate);
             }
         }
         else if (cmd is "/backup" or "/backupmyinvoice")
@@ -1844,6 +2018,94 @@ public partial class MainViewModel : ObservableObject
         catch (Exception ex)
         {
             StatusMessage = $"Gagal menyimpan pengaturan: {ex.Message}";
+        }
+    }
+
+    [RelayCommand]
+    public Task RunMyInvoiceStreamSyncAsync() => ExecuteMyInvoiceStreamSyncAsync(null, null);
+
+    private async Task ExecuteMyInvoiceStreamSyncAsync(string? startDate, string? endDate)
+    {
+        if (_isRunningMyInvoiceStreamSync)
+        {
+            StatusMessage = "⏳ Tarik data Stream MyInvoice sedang berjalan...";
+            return;
+        }
+
+        _isRunningMyInvoiceStreamSync = true;
+        try
+        {
+            StatusMessage = "📥 Menarik data dari Web Stream ke MyInvoice...";
+            PhaseStatusText = "Menghubungi API /api/advance-extend/sync-stream MyInvoice...";
+
+            var res = await _myInvoiceSapService.SyncStreamAsync(MyInvoiceConfig, startDate, endDate);
+
+            ExecutionHistory.Insert(0, new ExecutionHistoryItem
+            {
+                Timestamp = DateTime.Now,
+                Step = "Tarik Stream MyInvoice",
+                FileName = !string.IsNullOrEmpty(res.StartDate) ? $"{res.StartDate} s.d. {res.EndDate}" : "-",
+                RecordCount = res.InsertedCount,
+                Status = res.Success ? BotStatus.Success : BotStatus.Error,
+                Message = res.Message
+            });
+
+            StatusMessage = res.Success ? $"✅ {res.Message}" : $"❌ {res.Message}";
+            PhaseStatusText = res.Message;
+
+            if (TelegramConfig.IsEnabled)
+            {
+                if (res.Success)
+                {
+                    var sb = new System.Text.StringBuilder();
+                    sb.AppendLine("📥 <b>[TARIK STREAM MYINVOICE SELESAI]</b>");
+                    if (!string.IsNullOrEmpty(res.StartDate) && !string.IsNullOrEmpty(res.EndDate))
+                    {
+                        sb.AppendLine($"• Periode: <code>{System.Net.WebUtility.HtmlEncode(res.StartDate)}</code> s.d. <code>{System.Net.WebUtility.HtmlEncode(res.EndDate)}</code>");
+                    }
+                    sb.AppendLine($"• Data baru ditarik: <b>{res.InsertedCount} flight</b>");
+                    sb.AppendLine($"• Sudah ada (dilewati): {res.SkippedCount} flight");
+
+                    if (res.Breakdown != null && res.Breakdown.Count > 0)
+                    {
+                        sb.AppendLine("\n<b>Rincian per Lokasi &amp; Maskapai:</b>");
+                        foreach (var item in res.Breakdown.Take(20))
+                        {
+                            sb.AppendLine($"  • [{System.Net.WebUtility.HtmlEncode(item.Location)}] {System.Net.WebUtility.HtmlEncode(item.Airline)}: <b>{item.Count}</b>");
+                        }
+                        if (res.Breakdown.Count > 20)
+                        {
+                            sb.AppendLine($"  <i>...dan {res.Breakdown.Count - 20} grup lainnya.</i>");
+                        }
+                    }
+
+                    await _telegramService.SendMessageWithKeyboardAsync(TelegramConfig, sb.ToString().TrimEnd(), GetMainTelegramKeyboard());
+                }
+                else
+                {
+                    await _telegramService.SendMessageWithKeyboardAsync(
+                        TelegramConfig,
+                        $"❌ <b>[TARIK STREAM MYINVOICE GAGAL]</b>\nDetail: {System.Net.WebUtility.HtmlEncode(res.Message)}",
+                        GetMainTelegramKeyboard());
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"❌ Error Tarik Stream MyInvoice: {ex.Message}";
+            ExecutionHistory.Insert(0, new ExecutionHistoryItem
+            {
+                Timestamp = DateTime.Now,
+                Step = "Tarik Stream MyInvoice",
+                FileName = "-",
+                RecordCount = 0,
+                Status = BotStatus.Error,
+                Message = ex.Message
+            });
+        }
+        finally
+        {
+            _isRunningMyInvoiceStreamSync = false;
         }
     }
 

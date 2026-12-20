@@ -291,6 +291,48 @@ public class MyInvoiceBackupResult
     public long FilesDownloadedBytes { get; set; }
 }
 
+public class MyInvoiceStreamSyncResult
+{
+    public bool Success { get; set; }
+    public string Message { get; set; } = string.Empty;
+    public string StartDate { get; set; } = string.Empty;
+    public string EndDate { get; set; } = string.Empty;
+    public int InsertedCount { get; set; }
+    public int SkippedCount { get; set; }
+    public List<MyInvoiceStreamBreakdownItem> Breakdown { get; set; } = new();
+}
+
+public class MyInvoiceStreamBreakdownItem
+{
+    [JsonPropertyName("location")]
+    public string Location { get; set; } = string.Empty;
+
+    [JsonPropertyName("airline")]
+    public string Airline { get; set; } = string.Empty;
+
+    [JsonPropertyName("count")]
+    public int Count { get; set; }
+}
+
+public class TelegramIncomingDocument
+{
+    public string FileId { get; set; } = string.Empty;
+    public string FileName { get; set; } = string.Empty;
+    public string Caption { get; set; } = string.Empty;
+}
+
+public class MyInvoiceAttachLetterResult
+{
+    public bool Success { get; set; }
+    public string Message { get; set; } = string.Empty;
+    public string FileName { get; set; } = string.Empty;
+    public string Location { get; set; } = string.Empty;
+    public string Airline { get; set; } = string.Empty;
+    public string StartDate { get; set; } = string.Empty;
+    public string EndDate { get; set; } = string.Empty;
+    public int UpdatedCount { get; set; }
+}
+
 public class MyInvoiceSapQueueItem
 {
     [JsonPropertyName("id")]

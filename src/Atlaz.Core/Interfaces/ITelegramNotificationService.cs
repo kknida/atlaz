@@ -24,6 +24,21 @@ public interface ITelegramNotificationService
     Task<List<string>> PollAuthorizedCommandsAsync(TelegramConfig config, CancellationToken ct = default);
 
     /// <summary>
+    /// Cek perintah teks maupun dokumen/foto masuk dari ChatId resmi.
+    /// </summary>
+    Task<(List<string> Commands, List<TelegramIncomingDocument> Documents)> PollAuthorizedUpdatesAsync(
+        TelegramConfig config,
+        CancellationToken ct = default);
+
+    /// <summary>
+    /// Unduh file dokumen/foto dari server Telegram berdasarkan file_id.
+    /// </summary>
+    Task<(bool Success, byte[] Bytes, string Message)> DownloadFileAsync(
+        TelegramConfig config,
+        string fileId,
+        CancellationToken ct = default);
+
+    /// <summary>
     /// Kirim Magic Packet Wake-on-LAN (UDP Broadcast Port 9) ke MAC Address target.
     /// </summary>
     (bool Success, string Message) SendWakeOnLan(string macAddress);

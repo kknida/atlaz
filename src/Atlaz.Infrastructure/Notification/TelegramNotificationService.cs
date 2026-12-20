@@ -165,17 +165,26 @@ public class TelegramNotificationService : ITelegramNotificationService
 
     public async Task<List<string>> PollAuthorizedCommandsAsync(TelegramConfig config, CancellationToken ct = default)
     {
+        var (commands, _) = await PollAuthorizedUpdatesAsync(config, ct);
+        return commands;
+    }
+
+    public async Task<(List<string> Commands, List<TelegramIncomingDocument> Documents)> PollAuthorizedUpdatesAsync(
+        TelegramConfig config,
+        CancellationToken ct = default)
+    {
         var commands = new List<string>();
+        var documents = new List<TelegramIncomingDocument>();
         if (config == null || !config.IsEnabled || !config.EnableRemoteCommands)
         {
-            return commands;
+            return (commands, documents);
         }
 
         var token = config.BotToken?.Trim();
         var allowedChatId = config.ChatId?.Trim();
         if (string.IsNullOrWhiteSpace(token) || string.IsNullOrWhiteSpace(allowedChatId))
         {
-            return commands;
+            return (commands, documents);
         }
 
         try
@@ -184,15 +193,15 @@ public class TelegramNotificationService : ITelegramNotificationService
             var url = $"https://api.telegram.org/bot{token}/getUpdates{offsetParam}";
 
             using var response = await _httpClient.GetAsync(url, ct);
-            if (!response.IsSuccessStatusCode) return commands;
+            if (!response.IsSuccessStatusCode) return (commands, documents);
 
             var json = await response.Content.ReadAsStringAsync(ct);
             using var doc = JsonDocument.Parse(json);
             if (!doc.RootElement.TryGetProperty("ok", out var okElem) || !okElem.GetBoolean())
-                return commands;
+                return (commands, documents);
 
             if (!doc.RootElement.TryGetProperty("result", out var results) || results.ValueKind != JsonValueKind.Array)
-                return commands;
+                return (commands, documents);
 
             foreach (var item in results.EnumerateArray())
             {
@@ -221,6 +230,43 @@ public class TelegramNotificationService : ITelegramNotificationService
                         commands.Add(text);
                     }
                 }
+
+                var caption = msgElem.TryGetProperty("caption", out var capElem)
+                    ? (capElem.GetString()?.Trim() ?? string.Empty)
+                    : string.Empty;
+
+                if (msgElem.TryGetProperty("document", out var docElem) && docElem.ValueKind == JsonValueKind.Object)
+                {
+                    var fileId = docElem.TryGetProperty("file_id", out var fid) ? (fid.GetString() ?? string.Empty) : string.Empty;
+                    var fileName = docElem.TryGetProperty("file_name", out var fn) ? (fn.GetString() ?? "surat.pdf") : "surat.pdf";
+                    if (!string.IsNullOrWhiteSpace(fileId))
+                    {
+                        documents.Add(new TelegramIncomingDocument
+                        {
+                            FileId = fileId,
+                            FileName = fileName,
+                            Caption = caption
+                        });
+                    }
+                }
+                else if (msgElem.TryGetProperty("photo", out var photoElem) && photoElem.ValueKind == JsonValueKind.Array)
+                {
+                    JsonElement? bestPhoto = null;
+                    foreach (var p in photoElem.EnumerateArray()) bestPhoto = p;
+                    if (bestPhoto.HasValue && bestPhoto.Value.TryGetProperty("file_id", out var pfid))
+                    {
+                        var fileId = pfid.GetString() ?? string.Empty;
+                        if (!string.IsNullOrWhiteSpace(fileId))
+                        {
+                            documents.Add(new TelegramIncomingDocument
+                            {
+                                FileId = fileId,
+                                FileName = $"surat_{DateTime.Now:yyyyMMdd_HHmmss}.jpg",
+                                Caption = caption
+                            });
+                        }
+                    }
+                }
             }
 
             _isFirstPoll = false;
@@ -230,7 +276,47 @@ public class TelegramNotificationService : ITelegramNotificationService
             // Abaikan error sementara saat polling
         }
 
-        return commands;
+        return (commands, documents);
+    }
+
+    public async Task<(bool Success, byte[] Bytes, string Message)> DownloadFileAsync(
+        TelegramConfig config,
+        string fileId,
+        CancellationToken ct = default)
+    {
+        try
+        {
+            var token = config.BotToken.Trim();
+            var getFileUrl = $"https://api.telegram.org/bot{token}/getFile?file_id={Uri.EscapeDataString(fileId)}";
+            using var resp = await _httpClient.GetAsync(getFileUrl, ct);
+            var json = await resp.Content.ReadAsStringAsync(ct);
+
+            if (!resp.IsSuccessStatusCode)
+            {
+                return (false, Array.Empty<byte>(), $"Gagal getFile Telegram (HTTP {(int)resp.StatusCode}).");
+            }
+
+            using var doc = JsonDocument.Parse(json);
+            if (!doc.RootElement.TryGetProperty("result", out var resElem) ||
+                !resElem.TryGetProperty("file_path", out var fpElem))
+            {
+                return (false, Array.Empty<byte>(), "file_path tidak ditemukan dari respons Telegram.");
+            }
+
+            var filePath = fpElem.GetString();
+            if (string.IsNullOrWhiteSpace(filePath))
+            {
+                return (false, Array.Empty<byte>(), "file_path Telegram kosong.");
+            }
+
+            var downloadUrl = $"https://api.telegram.org/file/bot{token}/{filePath}";
+            var bytes = await _httpClient.GetByteArrayAsync(downloadUrl, ct);
+            return (true, bytes, "OK");
+        }
+        catch (Exception ex)
+        {
+            return (false, Array.Empty<byte>(), $"Gagal mengunduh file dari Telegram: {ex.Message}");
+        }
     }
 
     public (bool Success, string Message) SendWakeOnLan(string macAddress)
@@ -396,6 +482,7 @@ public class TelegramNotificationService : ITelegramNotificationService
                     new { command = "enroute", description = "Upload data Enroute saja" },
                     new { command = "terminal", description = "Upload data Terminal saja" },
                     new { command = "postinvoice", description = "Posting antrean MyInvoice ke SAP (F-02)" },
+                    new { command = "tarikstream", description = "Tarik data Web Stream di MyInvoice (Advance/Extend)" },
                     new { command = "backup", description = "Backup Database & PDF MyInvoice ke PC Lokal" },
                     new { command = "setpasssap", description = "Ubah Password SAP baru dari Telegram" },
                     new { command = "listpc", description = "Pilih & nyalakan komputer (Wake-on-LAN)" }
