@@ -416,6 +416,101 @@
                         </StackPanel>
 
                     </Border>
+
+                    <!-- Jadwal 2: Auto-Backup Terjadwal MyInvoice (Database + PDF Dokumen) -->
+                    <Border Style="{StaticResource CardPanel}" Margin="0,16,0,0" BorderBrush="#99F6E4" BorderThickness="1.5">
+                        <StackPanel>
+                            <TextBlock Text="💾 Jadwal Backup Otomatis MyInvoice (Database + File PDF Dokumen)" FontSize="15" FontWeight="Bold" Foreground="#0F766E" Margin="0,0,0,4"/>
+                            <TextBlock Text="Backup harian database (.sql.gz) dan sinkronisasi file PDF (invoice, faktur pajak, surat) secara inkremental via HTTPS Cloudflare — hanya mengunduh file baru."
+                                       FontSize="12" Foreground="#475569" TextWrapping="Wrap" Margin="0,0,0,12"/>
+
+                            <CheckBox Content="Aktifkan Backup Otomatis Harian MyInvoice"
+                                      IsChecked="{Binding MyInvoiceConfig.BackupEnabled, Mode=TwoWay}"
+                                      FontSize="13" FontWeight="Bold" Foreground="#0F766E" Margin="0,0,0,6"/>
+                            <CheckBox Content="Sertakan Backup File PDF &amp; Dokumen (Incremental Sync — hanya file baru)"
+                                      IsChecked="{Binding MyInvoiceConfig.BackupIncludeFiles, Mode=TwoWay}"
+                                      FontSize="12.5" Foreground="#334155" Margin="0,0,0,12"/>
+
+                            <Grid Margin="0,0,0,14">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="2.5*"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                                    <TextBlock Text="Folder Backup Lokal di PC:" FontSize="12" FontWeight="SemiBold" Foreground="#334155" Margin="0,0,0,4"/>
+                                    <TextBox Text="{Binding MyInvoiceConfig.BackupFolder, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" ToolTip="Contoh: D:\Backup_Darbot\MyInvoice"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Margin="4,0,4,0">
+                                    <TextBlock Text="Jam Harian (HH:mm):" FontSize="12" FontWeight="SemiBold" Foreground="#334155" Margin="0,0,0,4"/>
+                                    <TextBox Text="{Binding MyInvoiceConfig.BackupDailyTime, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" ToolTip="Format 24 jam, contoh: 23:00"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2" Margin="8,0,0,0">
+                                    <TextBlock Text="Simpan DB (Hari):" FontSize="12" FontWeight="SemiBold" Foreground="#334155" Margin="0,0,0,4"/>
+                                    <TextBox Text="{Binding MyInvoiceConfig.BackupRetentionDays, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" ToolTip="Backup database yang lebih tua dari N hari akan dihapus otomatis"/>
+                                </StackPanel>
+                            </Grid>
+
+                            <StackPanel Orientation="Horizontal">
+                                <Button Content="💾  Simpan Jadwal"
+                                        Command="{Binding SaveSettingsCommand}"
+                                        Background="#059669" Foreground="#FFFFFF"
+                                        FontWeight="Bold" FontSize="12.5"
+                                        Padding="14,9" Margin="0,0,8,0" BorderThickness="0" Cursor="Hand"/>
+                                <Button Content="💾  Backup Sekarang"
+                                        Command="{Binding RunMyInvoiceBackupCommand}"
+                                        Background="#0F766E" Foreground="#FFFFFF"
+                                        FontWeight="Bold" FontSize="12.5"
+                                        Padding="14,9" Margin="0,0,8,0" BorderThickness="0" Cursor="Hand"/>
+                                <Button Content="📂  Buka Folder Backup"
+                                        Command="{Binding OpenBackupFolderCommand}"
+                                        Background="#475569" Foreground="#FFFFFF"
+                                        FontWeight="SemiBold" FontSize="12.5"
+                                        Padding="14,9" BorderThickness="0" Cursor="Hand"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Jadwal 3: Cek Otomatis Laporan VerbillReport Stream2 (10-Harian +2) -->
+                    <Border Style="{StaticResource CardPanel}" Margin="0,16,0,0" BorderBrush="#BFDBFE" BorderThickness="1.5">
+                        <StackPanel>
+                            <TextBlock Text="📅 Jadwal Otomatis Cek VerbillReport Stream2 (10-Harian +2)" FontSize="15" FontWeight="Bold" Foreground="#1D4ED8" Margin="0,0,0,4"/>
+                            <TextBlock Text="Darbot otomatis login ke https://stream2.airnavindonesia.co.id/index.php/verbillreport menggunakan User &amp; Password Stream2 di Konfigurasi Sistem pada tanggal yang ditentukan (default tgl 2, 12, 22). Jika ada laporan baru berstatus APPROVED, langsung kirim notifikasi ke Telegram."
+                                       FontSize="12" Foreground="#475569" TextWrapping="Wrap" Margin="0,0,0,12"/>
+
+                            <CheckBox Content="Aktifkan Cek Otomatis VerbillReport Stream2 (Notif Telegram jika ada laporan Approved baru)"
+                                      IsChecked="{Binding MyInvoiceConfig.Stream10DayCheckEnabled, Mode=TwoWay}"
+                                      FontSize="13" FontWeight="Bold" Foreground="#1D4ED8" Margin="0,0,0,12"/>
+
+                            <Grid Margin="0,0,0,14">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="2*"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                                    <TextBlock Text="Tanggal Cek Setiap Bulan (pisahkan koma):" FontSize="12" FontWeight="SemiBold" Foreground="#334155" Margin="0,0,0,4"/>
+                                    <TextBox Text="{Binding MyInvoiceConfig.Stream10DayDays, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" ToolTip="Contoh: 2,12,22 (setiap 10 hari +2)"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Margin="8,0,0,0">
+                                    <TextBlock Text="Jam Cek (HH:mm):" FontSize="12" FontWeight="SemiBold" Foreground="#334155" Margin="0,0,0,4"/>
+                                    <TextBox Text="{Binding MyInvoiceConfig.Stream10DayCheckTime, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" ToolTip="Format 24 jam, contoh: 09:00"/>
+                                </StackPanel>
+                            </Grid>
+
+                            <StackPanel Orientation="Horizontal">
+                                <Button Content="💾  Simpan Jadwal"
+                                        Command="{Binding SaveSettingsCommand}"
+                                        Background="#059669" Foreground="#FFFFFF"
+                                        FontWeight="Bold" FontSize="12.5"
+                                        Padding="14,9" Margin="0,0,8,0" BorderThickness="0" Cursor="Hand"/>
+                                <Button Content="🔍  Cek VerbillReport (Approved) Sekarang"
+                                        Command="{Binding RunCheckVerbillReportCommand}"
+                                        Background="#1D4ED8" Foreground="#FFFFFF"
+                                        FontWeight="Bold" FontSize="12.5"
+                                        Padding="14,9" BorderThickness="0" Cursor="Hand"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
             </ScrollViewer>
 
@@ -812,91 +907,6 @@
                                         Padding="14,9" BorderThickness="0" Cursor="Hand"/>
                             </StackPanel>
                             <TextBlock Text="{Binding MyInvoiceTestStatusText}" FontSize="12.5" FontWeight="SemiBold" Foreground="#C2410C" TextWrapping="Wrap" Margin="0,8,0,0"/>
-
-                            <!-- Sub-Bagian: Auto-Backup Terjadwal MyInvoice (Database + PDF Dokumen) -->
-                            <Border Background="#F0FDFA" BorderBrush="#99F6E4" BorderThickness="1" CornerRadius="6" Padding="14" Margin="0,14,0,0">
-                                <StackPanel>
-                                    <TextBlock Text="💾 Backup Otomatis MyInvoice (Database + File PDF Dokumen)" FontSize="13.5" FontWeight="Bold" Foreground="#0F766E" Margin="0,0,0,4"/>
-                                    <TextBlock Text="Backup harian database (.sql.gz) dan sinkronisasi file PDF (invoice, faktur pajak, surat) secara inkremental via HTTPS Cloudflare — hanya mengunduh file baru."
-                                               FontSize="11.5" Foreground="#475569" TextWrapping="Wrap" Margin="0,0,0,10"/>
-
-                                    <CheckBox Content="Aktifkan Backup Otomatis Harian MyInvoice"
-                                              IsChecked="{Binding MyInvoiceConfig.BackupEnabled, Mode=TwoWay}"
-                                              FontSize="12.5" FontWeight="Bold" Foreground="#0F766E" Margin="0,0,0,6"/>
-                                    <CheckBox Content="Sertakan Backup File PDF &amp; Dokumen (Incremental Sync — hanya file baru)"
-                                              IsChecked="{Binding MyInvoiceConfig.BackupIncludeFiles, Mode=TwoWay}"
-                                              FontSize="12" Foreground="#334155" Margin="0,0,0,10"/>
-
-                                    <Grid Margin="0,0,0,10">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="2.5*"/>
-                                            <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="*"/>
-                                        </Grid.ColumnDefinitions>
-                                        <StackPanel Grid.Column="0" Margin="0,0,8,0">
-                                            <TextBlock Text="Folder Backup Lokal di PC:" FontSize="11.5" FontWeight="SemiBold" Foreground="#334155" Margin="0,0,0,4"/>
-                                            <TextBox Text="{Binding MyInvoiceConfig.BackupFolder, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" ToolTip="Contoh: D:\Backup_Darbot\MyInvoice"/>
-                                        </StackPanel>
-                                        <StackPanel Grid.Column="1" Margin="4,0,4,0">
-                                            <TextBlock Text="Jam Harian (HH:mm):" FontSize="11.5" FontWeight="SemiBold" Foreground="#334155" Margin="0,0,0,4"/>
-                                            <TextBox Text="{Binding MyInvoiceConfig.BackupDailyTime, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" ToolTip="Format 24 jam, contoh: 23:00"/>
-                                        </StackPanel>
-                                        <StackPanel Grid.Column="2" Margin="8,0,0,0">
-                                            <TextBlock Text="Simpan DB (Hari):" FontSize="11.5" FontWeight="SemiBold" Foreground="#334155" Margin="0,0,0,4"/>
-                                            <TextBox Text="{Binding MyInvoiceConfig.BackupRetentionDays, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" ToolTip="Backup database yang lebih tua dari N hari akan dihapus otomatis"/>
-                                        </StackPanel>
-                                    </Grid>
-
-                                    <StackPanel Orientation="Horizontal">
-                                        <Button Content="💾  Backup Sekarang"
-                                                Command="{Binding RunMyInvoiceBackupCommand}"
-                                                Background="#0F766E" Foreground="#FFFFFF"
-                                                FontWeight="Bold" FontSize="12"
-                                                Padding="12,8" Margin="0,0,8,0" BorderThickness="0" Cursor="Hand"/>
-                                        <Button Content="📂  Buka Folder Backup"
-                                                Command="{Binding OpenBackupFolderCommand}"
-                                                Background="#475569" Foreground="#FFFFFF"
-                                                FontWeight="SemiBold" FontSize="12"
-                                                Padding="12,8" BorderThickness="0" Cursor="Hand"/>
-                                    </StackPanel>
-                                </StackPanel>
-                            </Border>
-
-                            <!-- Sub-Bagian: Jadwal Cek Otomatis Laporan Stream 10-Harian (Tgl 2, 12, 22) -->
-                            <Border Background="#EFF6FF" BorderBrush="#BFDBFE" BorderThickness="1" CornerRadius="6" Padding="14" Margin="0,12,0,0">
-                                <StackPanel>
-                                    <TextBlock Text="📅 Jadwal Otomatis Cek VerbillReport Stream2 (10-Harian +2)" FontSize="13.5" FontWeight="Bold" Foreground="#1D4ED8" Margin="0,0,0,4"/>
-                                    <TextBlock Text="Darbot otomatis login ke https://stream2.airnavindonesia.co.id/index.php/verbillreport menggunakan User &amp; Password Stream2 di atas pada tanggal yang ditentukan (default tgl 2, 12, 22). Jika ada laporan baru berstatus APPROVED, langsung kirim notifikasi ke Telegram."
-                                               FontSize="11.5" Foreground="#475569" TextWrapping="Wrap" Margin="0,0,0,10"/>
-
-                                    <CheckBox Content="Aktifkan Cek Otomatis VerbillReport Stream2 (Notif Telegram jika ada laporan Approved baru)"
-                                              IsChecked="{Binding MyInvoiceConfig.Stream10DayCheckEnabled, Mode=TwoWay}"
-                                              FontSize="12.5" FontWeight="Bold" Foreground="#1D4ED8" Margin="0,0,0,10"/>
-
-                                    <Grid Margin="0,0,0,10">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="2*"/>
-                                            <ColumnDefinition Width="*"/>
-                                        </Grid.ColumnDefinitions>
-                                        <StackPanel Grid.Column="0" Margin="0,0,8,0">
-                                            <TextBlock Text="Tanggal Cek Setiap Bulan (pisahkan koma):" FontSize="11.5" FontWeight="SemiBold" Foreground="#334155" Margin="0,0,0,4"/>
-                                            <TextBox Text="{Binding MyInvoiceConfig.Stream10DayDays, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" ToolTip="Contoh: 2,12,22 (setiap 10 hari +2)"/>
-                                        </StackPanel>
-                                        <StackPanel Grid.Column="1" Margin="8,0,0,0">
-                                            <TextBlock Text="Jam Cek (HH:mm):" FontSize="11.5" FontWeight="SemiBold" Foreground="#334155" Margin="0,0,0,4"/>
-                                            <TextBox Text="{Binding MyInvoiceConfig.Stream10DayCheckTime, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" ToolTip="Format 24 jam, contoh: 09:00"/>
-                                        </StackPanel>
-                                    </Grid>
-
-                                    <StackPanel Orientation="Horizontal">
-                                        <Button Content="🔍  Cek VerbillReport (Approved) Sekarang"
-                                                Command="{Binding RunCheckVerbillReportCommand}"
-                                                Background="#1D4ED8" Foreground="#FFFFFF"
-                                                FontWeight="Bold" FontSize="12"
-                                                Padding="12,8" BorderThickness="0" Cursor="Hand"/>
-                                    </StackPanel>
-                                </StackPanel>
-                            </Border>
                         </StackPanel>
                     </Border>
 

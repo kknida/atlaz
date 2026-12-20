@@ -1483,8 +1483,9 @@ public partial class MainViewModel : ObservableObject
 
     private static string[][] GetMyInvoiceTelegramKeyboard() => new[]
     {
-        new[] { "📥 Tarik Stream MyInvoice", "📄 Post MyInvoice ➔ SAP" },
-        new[] { "💾 Backup MyInvoice", "⬅️ Kembali ke Menu Utama" }
+        new[] { "🔍 Cek VerbillReport", "📥 Tarik Stream MyInvoice" },
+        new[] { "📄 Post MyInvoice ➔ SAP", "💾 Backup MyInvoice" },
+        new[] { "⬅️ Kembali ke Menu Utama" }
     };
 
     private static string[][] GetDarsanaTelegramKeyboard() => new[]
@@ -1568,6 +1569,7 @@ public partial class MainViewModel : ObservableObject
         else if (trimmed == "🛫 Upload Enroute") trimmed = "/enroute";
         else if (trimmed == "🏢 Upload Terminal") trimmed = "/terminal";
         else if (trimmed == "📄 Post MyInvoice ➔ SAP") trimmed = "/postinvoice";
+        else if (trimmed == "🔍 Cek VerbillReport") trimmed = "/cekverbill";
         else if (trimmed == "📥 Tarik Stream MyInvoice") trimmed = "/tarikstream";
         else if (trimmed == "💾 Backup MyInvoice") trimmed = "/backup";
         else if (trimmed == "🔑 Ubah Password SAP") trimmed = "/setpasssap";
@@ -1734,6 +1736,18 @@ public partial class MainViewModel : ObservableObject
             {
                 await _telegramService.SendMessageAsync(TelegramConfig, "📄 Perintah diterima! Mengecek antrean <b>MyInvoice ➔ Post ke SAP</b>...", queueIfOffline: false);
                 _ = RunMyInvoiceSapPostingAsync();
+            }
+        }
+        else if (cmd is "/cekverbill" or "/verbill")
+        {
+            if (_isRunningMyInvoiceStreamSync)
+            {
+                await _telegramService.SendMessageAsync(TelegramConfig, "⏳ Pengecekan VerbillReport sedang berjalan. Mohon tunggu selesai.", queueIfOffline: false);
+            }
+            else
+            {
+                await _telegramService.SendMessageAsync(TelegramConfig, "🔍 Perintah diterima! Login ke Stream2 mengecek laporan <b>VerbillReport (Approved)</b>...", queueIfOffline: false);
+                _ = ExecuteCheckVerbillReportAsync(triggeredBySchedule: false);
             }
         }
         else if (cmd is "/tarikstream" or "/syncstream" or "/streammyinvoice")
