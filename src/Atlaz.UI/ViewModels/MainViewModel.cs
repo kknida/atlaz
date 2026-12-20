@@ -2023,6 +2023,117 @@ public partial class MainViewModel : ObservableObject
     }
 
     [RelayCommand]
+    public Task RunCheckVerbillReportAsync() => ExecuteCheckVerbillReportAsync(triggeredBySchedule: false);
+
+    private async Task ExecuteCheckVerbillReportAsync(bool triggeredBySchedule)
+    {
+        if (_isRunningMyInvoiceStreamSync)
+        {
+            StatusMessage = "⏳ Pengecekan VerbillReport Stream2 sedang berjalan...";
+            return;
+        }
+
+        _isRunningMyInvoiceStreamSync = true;
+        var stepLabel = triggeredBySchedule ? "Cek Otomatis VerbillReport (Tgl 2/12/22)" : "Cek Manual VerbillReport Stream2";
+        try
+        {
+            StatusMessage = "🔍 Login ke Stream2 (/index.php/verbillreport) mengecek laporan Approved...";
+            PhaseStatusText = "Menghubungi portal Stream2 (verbillreport)...";
+
+            var res = await _stream2AutomationService.CheckVerbillReportAsync(
+                Stream2Config.Url,
+                Stream2Config.Username,
+                Stream2Config.EncryptedPassword,
+                msg =>
+                {
+                    PhaseStatusText = msg;
+                    StatusMessage = $"🔍 {msg}";
+                });
+
+            bool isNewApproved = false;
+            var latest = res.LatestApproved;
+            if (res.Success && latest != null)
+            {
+                isNewApproved = !string.Equals(
+                    MyInvoiceConfig.LastSeenApprovedVerbillKey,
+                    latest.UniqueKey,
+                    StringComparison.OrdinalIgnoreCase);
+
+                if (isNewApproved)
+                {
+                    MyInvoiceConfig.LastSeenApprovedVerbillKey = latest.UniqueKey;
+                    SaveSettings();
+                }
+            }
+
+            ExecutionHistory.Insert(0, new ExecutionHistoryItem
+            {
+                Timestamp = DateTime.Now,
+                Step = stepLabel,
+                FileName = latest != null ? $"{latest.Cabang} - {latest.Detail}" : "-",
+                RecordCount = res.ApprovedRows.Count,
+                Status = res.Success ? BotStatus.Success : BotStatus.Error,
+                Message = isNewApproved ? $"[BARU APPROVED] {res.Message}" : res.Message
+            });
+
+            StatusMessage = res.Success ? $"✅ {res.Message}" : $"❌ {res.Message}";
+            PhaseStatusText = res.Message;
+
+            if (TelegramConfig.IsEnabled)
+            {
+                if (res.Success && latest != null && (isNewApproved || !triggeredBySchedule))
+                {
+                    var header = isNewApproved
+                        ? "🆕 <b>[LAPORAN STREAM VERBILLREPORT APPROVED BARU!]</b>"
+                        : "🔍 <b>[CEK STREAM VERBILLREPORT]</b>";
+
+                    var tgMsg =
+                        $"{header}\n" +
+                        $"• Cabang: <b>{System.Net.WebUtility.HtmlEncode(latest.Cabang)}</b>\n" +
+                        $"• Detail: <code>{System.Net.WebUtility.HtmlEncode(latest.Detail)}</code>\n" +
+                        $"• Waktu: <code>{System.Net.WebUtility.HtmlEncode(latest.Timestamp)}</code>\n" +
+                        $"• Jumlah Data: <b>{System.Net.WebUtility.HtmlEncode(latest.Summary)}</b>\n" +
+                        $"• Status: <b>{System.Net.WebUtility.HtmlEncode(latest.Status.ToUpperInvariant())} ✅</b>\n" +
+                        (isNewApproved ? "\n💡 <i>Laporan baru sudah Approved! Silakan klik <b>📥 Tarik Stream MyInvoice</b> di menu MyInvoice.</i>" : "\n<i>(Laporan ini sama dengan pengecekan terakhir).</i>");
+
+                    await _telegramService.SendMessageWithKeyboardAsync(TelegramConfig, tgMsg, GetMainTelegramKeyboard());
+                }
+                else if (res.Success && latest == null && !triggeredBySchedule)
+                {
+                    await _telegramService.SendMessageWithKeyboardAsync(
+                        TelegramConfig,
+                        $"ℹ️ <b>[CEK STREAM VERBILLREPORT]</b>\n{System.Net.WebUtility.HtmlEncode(res.Message)}",
+                        GetMainTelegramKeyboard());
+                }
+                else if (!res.Success && !triggeredBySchedule)
+                {
+                    await _telegramService.SendMessageWithKeyboardAsync(
+                        TelegramConfig,
+                        $"❌ <b>[CEK STREAM VERBILLREPORT GAGAL]</b>\nDetail: {System.Net.WebUtility.HtmlEncode(res.Message)}",
+                        GetMainTelegramKeyboard());
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"❌ Error Cek VerbillReport: {ex.Message}";
+            ExecutionHistory.Insert(0, new ExecutionHistoryItem
+            {
+                Timestamp = DateTime.Now,
+                Step = stepLabel,
+                FileName = "-",
+                RecordCount = 0,
+                Status = BotStatus.Error,
+                Message = ex.Message
+            });
+        }
+        finally
+        {
+            _isRunningMyInvoiceStreamSync = false;
+        }
+    }
+
+    [RelayCommand]
     public Task RunMyInvoiceStreamSyncAsync() => ExecuteMyInvoiceStreamSyncAsync(null, null, triggeredBySchedule: false);
 
     private async Task ExecuteMyInvoiceStreamSyncAsync(string? startDate, string? endDate, bool triggeredBySchedule = false)
@@ -2245,10 +2356,12 @@ public partial class MainViewModel : ObservableObject
             }
         }
 
-        // Jadwal Otomatis Cek Laporan Stream 10-Harian (default tgl 2, 12, 22 setiap bulan)
+        // Jadwal Otomatis Cek Laporan Stream VerbillReport 10-Harian (default tgl 2, 12, 22 setiap bulan)
+        // Login langsung ke https://stream2.airnavindonesia.co.id/index.php/verbillreport pakai akun Stream2 di Darbot
         if (MyInvoiceConfig.Stream10DayCheckEnabled &&
             !_isRunningMyInvoiceStreamSync &&
-            !string.IsNullOrWhiteSpace(MyInvoiceConfig.ApiToken) &&
+            !string.IsNullOrWhiteSpace(Stream2Config.Username) &&
+            !string.IsNullOrWhiteSpace(Stream2Config.EncryptedPassword) &&
             _lastStream10DayCheckDate.Date != now.Date &&
             TimeSpan.TryParse(MyInvoiceConfig.Stream10DayCheckTime, out var streamCheckTime))
         {
@@ -2263,7 +2376,7 @@ public partial class MainViewModel : ObservableObject
                 now.Minute == streamCheckTime.Minutes)
             {
                 _lastStream10DayCheckDate = now;
-                _ = ExecuteMyInvoiceStreamSyncAsync(null, null, triggeredBySchedule: true);
+                _ = ExecuteCheckVerbillReportAsync(triggeredBySchedule: true);
             }
         }
 

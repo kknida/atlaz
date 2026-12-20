@@ -283,6 +283,9 @@ public partial class MyInvoiceConfig : ObservableObject
 
     [ObservableProperty]
     private string _stream10DayCheckTime = "09:00";
+
+    [ObservableProperty]
+    private string _lastSeenApprovedVerbillKey = string.Empty;
 }
 
 public class MyInvoiceBackupResult

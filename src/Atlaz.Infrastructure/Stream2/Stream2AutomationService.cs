@@ -226,5 +226,160 @@ public class Stream2AutomationService : IStream2AutomationService
         await File.WriteAllBytesAsync(destinationFilePath, contentBytes, ct);
         return true;
     }
+
+    public async Task<VerbillCheckResult> CheckVerbillReportAsync(
+        string baseUrl,
+        string username,
+        string password,
+        Action<string>? statusCallback = null,
+        CancellationToken ct = default)
+    {
+        var result = new VerbillCheckResult();
+        if (string.IsNullOrWhiteSpace(baseUrl))
+        {
+            result.Success = false;
+            result.Message = "URL Web Stream2 belum diisi di Konfigurasi Sistem.";
+            return result;
+        }
+        if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(password))
+        {
+            result.Success = false;
+            result.Message = "Username / Password Stream2 belum diisi di Konfigurasi Sistem.";
+            return result;
+        }
+
+        baseUrl = baseUrl.Trim().TrimEnd('/');
+        var cookieContainer = new CookieContainer();
+        using var handler = new HttpClientHandler
+        {
+            CookieContainer = cookieContainer,
+            AllowAutoRedirect = true,
+            ServerCertificateCustomValidationCallback = (sender, cert, chain, sslPolicyErrors) => true
+        };
+
+        using var client = new HttpClient(handler)
+        {
+            BaseAddress = new Uri(baseUrl),
+            Timeout = TimeSpan.FromSeconds(60)
+        };
+        client.DefaultRequestHeaders.Add("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36");
+
+        try
+        {
+            statusCallback?.Invoke($"Membuka {baseUrl}/index.php/verbillreport...");
+            var initialResp = await client.GetAsync("/index.php/verbillreport", ct);
+            var initialHtml = await initialResp.Content.ReadAsStringAsync(ct);
+
+            // Jika diarahkan ke halaman login, lakukan POST login
+            if (initialHtml.Contains("name=\"password\"", StringComparison.OrdinalIgnoreCase) ||
+                initialHtml.Contains("login", StringComparison.OrdinalIgnoreCase))
+            {
+                statusCallback?.Invoke($"Login ke Stream2 sebagai {username}...");
+                string loginEndpoint = "/index.php/login";
+                var actionMatch = Regex.Match(initialHtml, @"<form[^>]+action=[""']([^""']+)[""']", RegexOptions.IgnoreCase);
+                if (actionMatch.Success && !string.IsNullOrWhiteSpace(actionMatch.Groups[1].Value))
+                {
+                    loginEndpoint = actionMatch.Groups[1].Value.Trim();
+                }
+
+                var loginData = new Dictionary<string, string>
+                {
+                    { "username", username.Trim() },
+                    { "password", password }
+                };
+
+                var csrfMatch = Regex.Match(initialHtml, @"<input[^>]+name=[""']([a-zA-Z0-9_]*csrf[a-zA-Z0-9_]*)[""'][^>]+value=[""']([^""']+)[""']", RegexOptions.IgnoreCase);
+                if (csrfMatch.Success)
+                {
+                    loginData[csrfMatch.Groups[1].Value] = csrfMatch.Groups[2].Value;
+                }
+
+                var loginResp = await client.PostAsync(loginEndpoint, new FormUrlEncodedContent(loginData), ct);
+                var loginHtml = await loginResp.Content.ReadAsStringAsync(ct);
+
+                if (loginHtml.Contains("name=\"password\"", StringComparison.OrdinalIgnoreCase) &&
+                    !loginHtml.Contains("verbillreport", StringComparison.OrdinalIgnoreCase) &&
+                    !loginHtml.Contains("logout", StringComparison.OrdinalIgnoreCase))
+                {
+                    result.Success = false;
+                    result.Message = "Login ke Stream2 gagal. Periksa Username & Password Stream2 di Konfigurasi Sistem.";
+                    return result;
+                }
+            }
+
+            // Ambil tabel data verbillreport melalui AJAX POST loadverbillreport
+            statusCallback?.Invoke("Memuat daftar laporan VerbillReport (cek status Approved)...");
+            using var ajaxReq = new HttpRequestMessage(HttpMethod.Post, "/index.php/verbillreport/loadverbillreport");
+            ajaxReq.Headers.Add("X-Requested-With", "XMLHttpRequest");
+            ajaxReq.Content = new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                { "entries", "25" },
+                { "search", "" },
+                { "page", "1" }
+            });
+
+            using var ajaxResp = await client.SendAsync(ajaxReq, ct);
+            var ajaxBody = await ajaxResp.Content.ReadAsStringAsync(ct);
+
+            if (!ajaxResp.IsSuccessStatusCode)
+            {
+                result.Success = false;
+                result.Message = $"Gagal memuat tabel verbillreport (HTTP {(int)ajaxResp.StatusCode}).";
+                return result;
+            }
+
+            // Format respons: HTML_TABLE|*|INFO_PAGING|*|PAGINATION_HTML
+            var tableHtml = ajaxBody.Split(new[] { "|*|" }, StringSplitOptions.None)[0];
+            var trMatches = Regex.Matches(tableHtml, @"<tr[^>]*>(.*?)</tr>", RegexOptions.IgnoreCase | RegexOptions.Singleline);
+
+            foreach (Match trMatch in trMatches)
+            {
+                var trContent = trMatch.Groups[1].Value;
+                if (trContent.Contains("<th", StringComparison.OrdinalIgnoreCase) ||
+                    trContent.Contains("TIMESTAMP", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                var tdMatches = Regex.Matches(trContent, @"<td[^>]*>(.*?)</td>", RegexOptions.IgnoreCase | RegexOptions.Singleline);
+                if (tdMatches.Count < 6) continue;
+
+                var cols = tdMatches.Cast<Match>()
+                    .Select(m => WebUtility.HtmlDecode(Regex.Replace(Regex.Replace(m.Groups[1].Value, "<.*?>", " "), @"\s+", " ")).Trim())
+                    .ToList();
+
+                var item = new VerbillReportItem
+                {
+                    Timestamp = cols.Count > 0 ? cols[0] : string.Empty,
+                    Cabang = cols.Count > 1 ? cols[1] : string.Empty,
+                    Detail = cols.Count > 2 ? cols[2] : string.Empty,
+                    User = cols.Count > 3 ? cols[3] : string.Empty,
+                    Summary = cols.Count > 5 ? Regex.Replace(cols[5], @"[^0-9]", "") : "0",
+                    Status = cols.Count > 7 && !string.IsNullOrWhiteSpace(cols[7])
+                        ? cols[7]
+                        : (cols.Count > 6 ? cols[6] : "pending")
+                };
+
+                result.AllRows.Add(item);
+                if (item.IsApproved)
+                {
+                    result.ApprovedRows.Add(item);
+                }
+            }
+
+            result.Success = true;
+            result.Message = result.ApprovedRows.Count > 0
+                ? $"Terbaca {result.AllRows.Count} baris VerbillReport ({result.ApprovedRows.Count} berstatus Approved). Terbaru: {result.LatestApproved!.Cabang} - {result.LatestApproved.Detail} ({result.LatestApproved.Timestamp})."
+                : $"Terbaca {result.AllRows.Count} baris VerbillReport, belum ada yang berstatus Approved.";
+
+            return result;
+        }
+        catch (Exception ex)
+        {
+            result.Success = false;
+            result.Message = $"Error cek VerbillReport Stream2: {ex.Message}";
+            return result;
+        }
+    }
 }
 

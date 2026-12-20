@@ -865,11 +865,11 @@
                             <!-- Sub-Bagian: Jadwal Cek Otomatis Laporan Stream 10-Harian (Tgl 2, 12, 22) -->
                             <Border Background="#EFF6FF" BorderBrush="#BFDBFE" BorderThickness="1" CornerRadius="6" Padding="14" Margin="0,12,0,0">
                                 <StackPanel>
-                                    <TextBlock Text="📅 Jadwal Otomatis Cek Laporan Stream 10-Harian (+2 Hari)" FontSize="13.5" FontWeight="Bold" Foreground="#1D4ED8" Margin="0,0,0,4"/>
-                                    <TextBlock Text="Darbot otomatis mengecek dan menarik laporan Web Stream pada tanggal yang ditentukan (default tgl 2, 12, 22). Jika ada data report baru, langsung kirim notifikasi ke Telegram."
+                                    <TextBlock Text="📅 Jadwal Otomatis Cek VerbillReport Stream2 (10-Harian +2)" FontSize="13.5" FontWeight="Bold" Foreground="#1D4ED8" Margin="0,0,0,4"/>
+                                    <TextBlock Text="Darbot otomatis login ke https://stream2.airnavindonesia.co.id/index.php/verbillreport menggunakan User &amp; Password Stream2 di atas pada tanggal yang ditentukan (default tgl 2, 12, 22). Jika ada laporan baru berstatus APPROVED, langsung kirim notifikasi ke Telegram."
                                                FontSize="11.5" Foreground="#475569" TextWrapping="Wrap" Margin="0,0,0,10"/>
 
-                                    <CheckBox Content="Aktifkan Cek Otomatis Laporan Stream 10-Harian (Notif Telegram jika ada data baru)"
+                                    <CheckBox Content="Aktifkan Cek Otomatis VerbillReport Stream2 (Notif Telegram jika ada laporan Approved baru)"
                                               IsChecked="{Binding MyInvoiceConfig.Stream10DayCheckEnabled, Mode=TwoWay}"
                                               FontSize="12.5" FontWeight="Bold" Foreground="#1D4ED8" Margin="0,0,0,10"/>
 
@@ -889,8 +889,8 @@
                                     </Grid>
 
                                     <StackPanel Orientation="Horizontal">
-                                        <Button Content="📥  Cek &amp; Tarik Stream Sekarang"
-                                                Command="{Binding RunMyInvoiceStreamSyncCommand}"
+                                        <Button Content="🔍  Cek VerbillReport (Approved) Sekarang"
+                                                Command="{Binding RunCheckVerbillReportCommand}"
                                                 Background="#1D4ED8" Foreground="#FFFFFF"
                                                 FontWeight="Bold" FontSize="12"
                                                 Padding="12,8" BorderThickness="0" Cursor="Hand"/>
