@@ -141,6 +141,7 @@ public partial class MainViewModel : ObservableObject
     private DateTime _lastMyInvoiceErrorAlertTime = DateTime.MinValue;
     private DateTime _lastSapPostingActivity = DateTime.MinValue;
     private DateTime _lastMyInvoiceBackupDate = DateTime.MinValue;
+    private DateTime _lastStream10DayCheckDate = DateTime.MinValue;
     private bool _isRunningBackup = false;
     private bool _isRunningMyInvoiceStreamSync = false;
     private DateTime? _networkDownSince = null;
@@ -2022,9 +2023,9 @@ public partial class MainViewModel : ObservableObject
     }
 
     [RelayCommand]
-    public Task RunMyInvoiceStreamSyncAsync() => ExecuteMyInvoiceStreamSyncAsync(null, null);
+    public Task RunMyInvoiceStreamSyncAsync() => ExecuteMyInvoiceStreamSyncAsync(null, null, triggeredBySchedule: false);
 
-    private async Task ExecuteMyInvoiceStreamSyncAsync(string? startDate, string? endDate)
+    private async Task ExecuteMyInvoiceStreamSyncAsync(string? startDate, string? endDate, bool triggeredBySchedule = false)
     {
         if (_isRunningMyInvoiceStreamSync)
         {
@@ -2033,6 +2034,7 @@ public partial class MainViewModel : ObservableObject
         }
 
         _isRunningMyInvoiceStreamSync = true;
+        var stepLabel = triggeredBySchedule ? "Cek Otomatis Stream 10-Harian" : "Tarik Stream MyInvoice";
         try
         {
             StatusMessage = "📥 Menarik data dari Web Stream ke MyInvoice...";
@@ -2043,7 +2045,7 @@ public partial class MainViewModel : ObservableObject
             ExecutionHistory.Insert(0, new ExecutionHistoryItem
             {
                 Timestamp = DateTime.Now,
-                Step = "Tarik Stream MyInvoice",
+                Step = stepLabel,
                 FileName = !string.IsNullOrEmpty(res.StartDate) ? $"{res.StartDate} s.d. {res.EndDate}" : "-",
                 RecordCount = res.InsertedCount,
                 Status = res.Success ? BotStatus.Success : BotStatus.Error,
@@ -2057,8 +2059,16 @@ public partial class MainViewModel : ObservableObject
             {
                 if (res.Success)
                 {
+                    // Jika dijalankan otomatis oleh jadwal tgl 2/12/22, kirim notif Telegram HANYA jika ada data report baru
+                    if (triggeredBySchedule && res.InsertedCount <= 0)
+                    {
+                        return;
+                    }
+
                     var sb = new System.Text.StringBuilder();
-                    sb.AppendLine("📥 <b>[TARIK STREAM MYINVOICE SELESAI]</b>");
+                    sb.AppendLine(triggeredBySchedule
+                        ? "🆕 <b>[LAPORAN STREAM 10-HARIAN BARU TERSEDIA!]</b>"
+                        : "📥 <b>[TARIK STREAM MYINVOICE SELESAI]</b>");
                     if (!string.IsNullOrEmpty(res.StartDate) && !string.IsNullOrEmpty(res.EndDate))
                     {
                         sb.AppendLine($"• Periode: <code>{System.Net.WebUtility.HtmlEncode(res.StartDate)}</code> s.d. <code>{System.Net.WebUtility.HtmlEncode(res.EndDate)}</code>");
@@ -2081,7 +2091,7 @@ public partial class MainViewModel : ObservableObject
 
                     await _telegramService.SendMessageWithKeyboardAsync(TelegramConfig, sb.ToString().TrimEnd(), GetMainTelegramKeyboard());
                 }
-                else
+                else if (!triggeredBySchedule)
                 {
                     await _telegramService.SendMessageWithKeyboardAsync(
                         TelegramConfig,
@@ -2096,7 +2106,7 @@ public partial class MainViewModel : ObservableObject
             ExecutionHistory.Insert(0, new ExecutionHistoryItem
             {
                 Timestamp = DateTime.Now,
-                Step = "Tarik Stream MyInvoice",
+                Step = stepLabel,
                 FileName = "-",
                 RecordCount = 0,
                 Status = BotStatus.Error,
@@ -2232,6 +2242,28 @@ public partial class MainViewModel : ObservableObject
             {
                 _lastMyInvoiceBackupDate = now;
                 _ = ExecuteMyInvoiceBackupAsync(triggeredBySchedule: true);
+            }
+        }
+
+        // Jadwal Otomatis Cek Laporan Stream 10-Harian (default tgl 2, 12, 22 setiap bulan)
+        if (MyInvoiceConfig.Stream10DayCheckEnabled &&
+            !_isRunningMyInvoiceStreamSync &&
+            !string.IsNullOrWhiteSpace(MyInvoiceConfig.ApiToken) &&
+            _lastStream10DayCheckDate.Date != now.Date &&
+            TimeSpan.TryParse(MyInvoiceConfig.Stream10DayCheckTime, out var streamCheckTime))
+        {
+            var scheduledDays = (MyInvoiceConfig.Stream10DayDays ?? "2,12,22")
+                .Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(s => int.TryParse(s.Trim(), out int d) ? d : -1)
+                .Where(d => d >= 1 && d <= 31)
+                .ToHashSet();
+
+            if (scheduledDays.Contains(now.Day) &&
+                now.Hour == streamCheckTime.Hours &&
+                now.Minute == streamCheckTime.Minutes)
+            {
+                _lastStream10DayCheckDate = now;
+                _ = ExecuteMyInvoiceStreamSyncAsync(null, null, triggeredBySchedule: true);
             }
         }
 

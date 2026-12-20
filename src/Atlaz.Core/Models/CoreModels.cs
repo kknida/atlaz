@@ -274,6 +274,15 @@ public partial class MyInvoiceConfig : ObservableObject
 
     [ObservableProperty]
     private bool _backupIncludeFiles = true;
+
+    [ObservableProperty]
+    private bool _stream10DayCheckEnabled = true;
+
+    [ObservableProperty]
+    private string _stream10DayDays = "2,12,22";
+
+    [ObservableProperty]
+    private string _stream10DayCheckTime = "09:00";
 }
 
 public class MyInvoiceBackupResult
