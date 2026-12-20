@@ -396,6 +396,7 @@ public class TelegramNotificationService : ITelegramNotificationService
                     new { command = "enroute", description = "Upload data Enroute saja" },
                     new { command = "terminal", description = "Upload data Terminal saja" },
                     new { command = "postinvoice", description = "Posting antrean MyInvoice ke SAP (F-02)" },
+                    new { command = "backup", description = "Backup Database & PDF MyInvoice ke PC Lokal" },
                     new { command = "setpasssap", description = "Ubah Password SAP baru dari Telegram" },
                     new { command = "listpc", description = "Pilih & nyalakan komputer (Wake-on-LAN)" }
                 }

@@ -259,6 +259,36 @@ public partial class MyInvoiceConfig : ObservableObject
 
     [ObservableProperty]
     private int _sapIdleCloseMinutes = 5;
+
+    [ObservableProperty]
+    private bool _backupEnabled = true;
+
+    [ObservableProperty]
+    private string _backupFolder = @"C:\Backup_Darbot\MyInvoice";
+
+    [ObservableProperty]
+    private string _backupDailyTime = "23:00";
+
+    [ObservableProperty]
+    private int _backupRetentionDays = 30;
+
+    [ObservableProperty]
+    private bool _backupIncludeFiles = true;
+}
+
+public class MyInvoiceBackupResult
+{
+    public bool Success { get; set; }
+    public string Message { get; set; } = string.Empty;
+    public string BackupRootFolder { get; set; } = string.Empty;
+    public string? DatabaseFileName { get; set; }
+    public long DatabaseSizeBytes { get; set; }
+    public int OldDatabasesDeleted { get; set; }
+    public int FilesTotalOnServer { get; set; }
+    public int FilesDownloaded { get; set; }
+    public int FilesSkipped { get; set; }
+    public int FilesFailed { get; set; }
+    public long FilesDownloadedBytes { get; set; }
 }
 
 public class MyInvoiceSapQueueItem

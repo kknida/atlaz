@@ -26,6 +26,7 @@ public partial class MainViewModel : ObservableObject
     private readonly ITelegramNotificationService _telegramService;
     private readonly IWatchdogService _watchdogService;
     private readonly IMyInvoiceSapService _myInvoiceSapService;
+    private readonly IMyInvoiceBackupService _myInvoiceBackupService;
     private readonly string _configFilePath;
 
     [ObservableProperty]
@@ -139,6 +140,8 @@ public partial class MainViewModel : ObservableObject
     private DateTime _myInvoiceBackoffUntil = DateTime.MinValue;
     private DateTime _lastMyInvoiceErrorAlertTime = DateTime.MinValue;
     private DateTime _lastSapPostingActivity = DateTime.MinValue;
+    private DateTime _lastMyInvoiceBackupDate = DateTime.MinValue;
+    private bool _isRunningBackup = false;
     private DateTime? _networkDownSince = null;
 
     public MainViewModel()
@@ -152,6 +155,7 @@ public partial class MainViewModel : ObservableObject
         _telegramService = new TelegramNotificationService();
         _watchdogService = new WatchdogService();
         _myInvoiceSapService = new MyInvoiceSapService();
+        _myInvoiceBackupService = new MyInvoiceBackupService();
 
         var appData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Atlaz");
         Directory.CreateDirectory(appData);
@@ -1362,8 +1366,9 @@ public partial class MainViewModel : ObservableObject
         new[] { "📊 Cek Status", "🚀 Upload Semua" },
         new[] { "📑 Upload SAP", "✈️ Upload Movement" },
         new[] { "🛫 Upload Enroute", "🏢 Upload Terminal" },
-        new[] { "📄 Post MyInvoice ➔ SAP", "⚡ Nyalakan PC (Daftar)" },
-        new[] { "🔑 Ubah Password SAP", "🔄 Menu Utama" }
+        new[] { "📄 Post MyInvoice ➔ SAP", "💾 Backup MyInvoice" },
+        new[] { "⚡ Nyalakan PC (Daftar)", "🔑 Ubah Password SAP" },
+        new[] { "🔄 Menu Utama" }
     };
 
     private string[][] GetWakeOnLanTelegramKeyboard()
@@ -1431,6 +1436,7 @@ public partial class MainViewModel : ObservableObject
         else if (trimmed == "🏢 Upload Terminal") trimmed = "/terminal";
         else if (trimmed == "⚡ Nyalakan PC (Daftar)") trimmed = "/listpc";
         else if (trimmed == "📄 Post MyInvoice ➔ SAP") trimmed = "/postinvoice";
+        else if (trimmed == "💾 Backup MyInvoice") trimmed = "/backup";
         else if (trimmed == "🔑 Ubah Password SAP") trimmed = "/setpasssap";
         else if (trimmed == "🔄 Menu Utama" || trimmed == "⬅️ Kembali ke Menu Utama") trimmed = "/menu";
         else if (trimmed.StartsWith("⚡ Nyalakan:", StringComparison.OrdinalIgnoreCase))
@@ -1571,6 +1577,18 @@ public partial class MainViewModel : ObservableObject
             {
                 await _telegramService.SendMessageAsync(TelegramConfig, "📄 Perintah diterima! Mengecek antrean <b>MyInvoice ➔ Post ke SAP</b>...", queueIfOffline: false);
                 _ = RunMyInvoiceSapPostingAsync();
+            }
+        }
+        else if (cmd is "/backup" or "/backupmyinvoice")
+        {
+            if (_isRunningBackup)
+            {
+                await _telegramService.SendMessageAsync(TelegramConfig, "⏳ Proses Backup MyInvoice sedang berjalan. Mohon tunggu selesai.", queueIfOffline: false);
+            }
+            else
+            {
+                await _telegramService.SendMessageAsync(TelegramConfig, "💾 Perintah diterima! Memulai <b>Backup Database &amp; File PDF MyInvoice</b> ke PC Lokal...", queueIfOffline: false);
+                _ = ExecuteMyInvoiceBackupAsync(triggeredBySchedule: false);
             }
         }
         else if (cmd is "/setpasssap" or "/passsap" or "/gantipass")
@@ -1829,11 +1847,133 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
+    [RelayCommand]
+    public Task RunMyInvoiceBackupAsync() => ExecuteMyInvoiceBackupAsync(triggeredBySchedule: false);
+
+    private async Task ExecuteMyInvoiceBackupAsync(bool triggeredBySchedule)
+    {
+        if (_isRunningBackup)
+        {
+            StatusMessage = "⏳ Backup MyInvoice sedang berjalan...";
+            return;
+        }
+
+        _isRunningBackup = true;
+        var modeLabel = triggeredBySchedule ? "Backup Otomatis MyInvoice" : "Backup Manual MyInvoice";
+        try
+        {
+            StatusMessage = "💾 Memulai backup MyInvoice (Database + File PDF)...";
+            PhaseStatusText = "Menghubungi API Backup MyInvoice via HTTPS...";
+
+            var res = await _myInvoiceBackupService.RunBackupAsync(
+                MyInvoiceConfig,
+                msg =>
+                {
+                    PhaseStatusText = msg;
+                    StatusMessage = $"💾 {msg}";
+                });
+
+            ExecutionHistory.Insert(0, new ExecutionHistoryItem
+            {
+                Timestamp = DateTime.Now,
+                Step = modeLabel,
+                FileName = res.DatabaseFileName ?? "-",
+                RecordCount = res.FilesDownloaded,
+                Status = res.Success ? BotStatus.Success : BotStatus.Error,
+                Message = res.Message
+            });
+
+            StatusMessage = res.Success ? $"✅ {res.Message}" : $"❌ {res.Message}";
+            PhaseStatusText = res.Message;
+
+            if (TelegramConfig.IsEnabled)
+            {
+                if (res.Success)
+                {
+                    var dbSizeStr = MyInvoiceBackupService.FormatSize(res.DatabaseSizeBytes);
+                    var filesSizeStr = MyInvoiceBackupService.FormatSize(res.FilesDownloadedBytes);
+                    var tgMsg =
+                        $"💾 <b>[{modeLabel.ToUpperInvariant()} BERHASIL]</b>\n" +
+                        $"PC: <code>{Environment.MachineName}</code>\n" +
+                        $"• Database: <code>{System.Net.WebUtility.HtmlEncode(res.DatabaseFileName ?? "-")}</code> ({dbSizeStr})\n" +
+                        (MyInvoiceConfig.BackupIncludeFiles
+                            ? $"• File PDF baru diunduh: <b>{res.FilesDownloaded} file</b> ({filesSizeStr})\n" +
+                              $"• File sudah ada (dilewati): {res.FilesSkipped} file\n" +
+                              (res.FilesFailed > 0 ? $"• ⚠️ Gagal unduh: {res.FilesFailed} file\n" : "")
+                            : "• Sinkronisasi file PDF: Nonaktif\n") +
+                        (res.OldDatabasesDeleted > 0 ? $"• Pembersihan DB lama: {res.OldDatabasesDeleted} file dihapus\n" : "") +
+                        $"• Folder Lokal: <code>{System.Net.WebUtility.HtmlEncode(res.BackupRootFolder)}</code>";
+
+                    await _telegramService.SendMessageWithKeyboardAsync(TelegramConfig, tgMsg, GetMainTelegramKeyboard());
+                }
+                else
+                {
+                    await _telegramService.SendMessageWithKeyboardAsync(
+                        TelegramConfig,
+                        $"❌ <b>[{modeLabel.ToUpperInvariant()} GAGAL]</b>\nPC: <code>{Environment.MachineName}</code>\nDetail: {System.Net.WebUtility.HtmlEncode(res.Message)}",
+                        GetMainTelegramKeyboard());
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"❌ Error Backup MyInvoice: {ex.Message}";
+            ExecutionHistory.Insert(0, new ExecutionHistoryItem
+            {
+                Timestamp = DateTime.Now,
+                Step = modeLabel,
+                FileName = "-",
+                RecordCount = 0,
+                Status = BotStatus.Error,
+                Message = ex.Message
+            });
+        }
+        finally
+        {
+            _isRunningBackup = false;
+        }
+    }
+
+    [RelayCommand]
+    public void OpenBackupFolder()
+    {
+        try
+        {
+            var folder = string.IsNullOrWhiteSpace(MyInvoiceConfig.BackupFolder)
+                ? @"C:\Backup_Darbot\MyInvoice"
+                : MyInvoiceConfig.BackupFolder.Trim();
+            Directory.CreateDirectory(folder);
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = folder,
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"Gagal membuka folder backup: {ex.Message}";
+        }
+    }
+
     private void OnSchedulerTick(object? sender, EventArgs e)
     {
-        if (!Schedule.IsEnabled || IsRunning) return;
-
         var now = DateTime.Now;
+
+        // Jadwal Backup Otomatis Harian MyInvoice (berjalan mandiri via HTTPS, tidak mengganggu SAP)
+        if (MyInvoiceConfig.BackupEnabled &&
+            !_isRunningBackup &&
+            !string.IsNullOrWhiteSpace(MyInvoiceConfig.ApiToken) &&
+            _lastMyInvoiceBackupDate.Date != now.Date &&
+            TimeSpan.TryParse(MyInvoiceConfig.BackupDailyTime, out var backupTime))
+        {
+            if (now.Hour == backupTime.Hours && now.Minute == backupTime.Minutes)
+            {
+                _lastMyInvoiceBackupDate = now;
+                _ = ExecuteMyInvoiceBackupAsync(triggeredBySchedule: true);
+            }
+        }
+
+        if (!Schedule.IsEnabled || IsRunning) return;
 
         // Pre-Launch SAP GUI otomatis (default 60 menit / 1 jam sebelum jadwal harian)
         if (TelegramConfig.AutoReopenSap &&
