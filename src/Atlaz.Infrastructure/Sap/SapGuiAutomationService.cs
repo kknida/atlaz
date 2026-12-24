@@ -1127,10 +1127,7 @@ public class SapGuiAutomationService : ISapAutomationService
 
                 // Pilih opsi 1: "Continue with this logon and end any other logons in the system."
                 TrySelectRadio(session, sessionType, "wnd[1]/usr/radMULTI_LOGON_OPT1");
-                if (!TryPressButton(session, sessionType, "wnd[1]/tbar[0]/btn[0]"))
-                {
-                    SendVKey(session, sessionType, 0);
-                }
+                TryPressButton(session, sessionType, "wnd[1]/tbar[0]/btn[0]");
                 Thread.Sleep(1200);
             }
         }
