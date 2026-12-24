@@ -485,6 +485,11 @@ public class TelegramNotificationService : ITelegramNotificationService
                     new { command = "cekverbill", description = "Cek laporan VerbillReport (Approved) di Stream2" },
                     new { command = "tarikstream", description = "Tarik data Web Stream di MyInvoice (Advance/Extend)" },
                     new { command = "backup", description = "Backup Database & PDF MyInvoice ke PC Lokal" },
+                    new { command = "ss", description = "Ambil foto layar desktop PC sekarang" },
+                    new { command = "health", description = "Cek kesehatan PC (Uptime, Harddisk, Tugas AI)" },
+                    new { command = "listtugas", description = "Lihat daftar tugas AI custom terjadwal" },
+                    new { command = "tutupbrowser", description = "Tutup browser / hentikan YouTube" },
+                    new { command = "panduanai", description = "Lihat contoh perintah bahasa bebas AI Agent" },
                     new { command = "setpasssap", description = "Ubah Password SAP baru dari Telegram" },
                     new { command = "listpc", description = "Pilih & nyalakan komputer (Wake-on-LAN)" }
                 }
@@ -494,6 +499,62 @@ public class TelegramNotificationService : ITelegramNotificationService
         catch
         {
             // Abaikan error sementara
+        }
+    }
+
+    public async Task<(bool Success, string Message)> SendPhotoAsync(
+        TelegramConfig config,
+        byte[] photoBytes,
+        string fileName,
+        string caption,
+        string[][]? keyboardRows = null,
+        CancellationToken ct = default)
+    {
+        if (config == null || !config.IsEnabled || string.IsNullOrWhiteSpace(config.BotToken) || string.IsNullOrWhiteSpace(config.ChatId))
+        {
+            return (false, "Konfigurasi Telegram belum lengkap.");
+        }
+
+        try
+        {
+            var url = $"https://api.telegram.org/bot{config.BotToken.Trim()}/sendPhoto";
+            using var content = new MultipartFormDataContent();
+            content.Add(new StringContent(config.ChatId.Trim()), "chat_id");
+            content.Add(new StringContent("HTML"), "parse_mode");
+
+            if (!string.IsNullOrWhiteSpace(caption))
+            {
+                var safeCaption = caption.Length > 1000 ? caption[..1000] + "..." : caption;
+                content.Add(new StringContent(safeCaption), "caption");
+            }
+
+            if (keyboardRows != null && keyboardRows.Length > 0)
+            {
+                var markup = JsonSerializer.Serialize(new
+                {
+                    keyboard = keyboardRows,
+                    resize_keyboard = true,
+                    is_persistent = true
+                });
+                content.Add(new StringContent(markup), "reply_markup");
+            }
+
+            var photoContent = new ByteArrayContent(photoBytes);
+            photoContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("image/png");
+            content.Add(photoContent, "photo", string.IsNullOrWhiteSpace(fileName) ? "capture.png" : fileName);
+
+            using var resp = await _httpClient.PostAsync(url, content, ct);
+            if (resp.IsSuccessStatusCode)
+            {
+                return (true, "Foto berhasil dikirim ke Telegram.");
+            }
+
+            var err = await resp.Content.ReadAsStringAsync(ct);
+            return (false, $"Gagal kirim foto Telegram (HTTP {(int)resp.StatusCode}): {err}");
+        }
+        catch (Exception ex)
+        {
+            return (false, $"Error kirim foto Telegram: {ex.Message}");
         }
     }
 }

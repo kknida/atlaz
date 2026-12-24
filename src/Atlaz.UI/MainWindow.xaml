@@ -529,6 +529,166 @@
 
                 <StackPanel>
                     <TextBlock Text="Konfigurasi Sistem" FontSize="22" FontWeight="Bold" Foreground="#0F172A" Margin="0,0,0,16"/>
+
+                    <!-- Mode Perangkat (Server / Personal Use) & AI Custom Agent -->
+                    <Border Style="{StaticResource CardPanel}" Margin="0,0,0,16" BorderBrush="#A5B4FC" BorderThickness="1.5">
+                        <StackPanel>
+                            <TextBlock Text="🤖 Mode Perangkat &amp; AI Custom Agent (Perintah Bahasa Bebas Telegram)" FontSize="15" FontWeight="Bold" Foreground="#3730A3" Margin="0,0,0,4"/>
+                            <TextBlock Text="Pilih mode operasional Darbot di PC ini, atur Gemini API Key (gratis di aistudio.google.com/apikey), dan simpan profil web agar bisa login &amp; capture dari Telegram tanpa mengetik password."
+                                       FontSize="12" Foreground="#64748B" TextWrapping="Wrap" Margin="0,0,0,12"/>
+
+                            <TextBlock Text="Mode Perangkat di PC Ini:" FontSize="12" FontWeight="Bold" Foreground="#1E293B" Margin="0,0,0,6"/>
+                            <WrapPanel Margin="0,0,0,10">
+                                <RadioButton Content="🖥️  Mode Server Kantor (Lengkap: SAP, Darsana, MyInvoice, Backup + AI Agent)"
+                                             IsChecked="{Binding AiConfig.IsServerMode, Mode=OneWay}"
+                                             Command="{Binding SetDeviceModeCommand}" CommandParameter="Server"
+                                             FontSize="12.5" FontWeight="Bold" Foreground="#0F172A" Margin="0,0,20,6" Cursor="Hand"/>
+                                <RadioButton Content="💻  Mode Personal Use (PC Pribadi Ringan — khusus AI Agent &amp; Kontrol PC)"
+                                             IsChecked="{Binding AiConfig.IsPersonalMode, Mode=OneWay}"
+                                             Command="{Binding SetDeviceModeCommand}" CommandParameter="Personal"
+                                             FontSize="12.5" FontWeight="Bold" Foreground="#4338CA" Margin="0,0,0,6" Cursor="Hand"/>
+                            </WrapPanel>
+
+                            <CheckBox Content="Aktifkan AI Custom Agent (pahami chat bahasa bebas Telegram: YouTube, Login &amp; Capture Web, Foto Layar, Jadwal Dinamis)"
+                                      IsChecked="{Binding AiConfig.AiAgentEnabled, Mode=TwoWay}"
+                                      FontSize="12.5" FontWeight="SemiBold" Foreground="#3730A3" Margin="0,0,0,6"/>
+                            <CheckBox Content="Izinkan Ambil Foto Webcam dari Telegram (transparan: lampu kamera menyala &amp; notifikasi tampil di layar PC)"
+                                      IsChecked="{Binding AiConfig.AllowWebcamCapture, Mode=TwoWay}"
+                                      FontSize="12" Foreground="#475569" Margin="0,0,0,6"/>
+                            <CheckBox Content="🚀 Jalankan Darbot otomatis saat komputer / Windows menyala (Auto-Start)"
+                                      IsChecked="{Binding AiConfig.RunAtWindowsStartup, Mode=TwoWay}"
+                                      FontSize="12" FontWeight="SemiBold" Foreground="#0F766E" Margin="0,0,0,10"/>
+
+                            <Grid Margin="0,0,0,12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="2.4*"/>
+                                    <ColumnDefinition Width="1.2*"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                                    <TextBlock Text="Google Gemini API Key (Opsional — Gratis di AI Studio):" FontSize="11.5" FontWeight="SemiBold" Foreground="#334155" Margin="0,0,0,4"/>
+                                    <TextBox Text="{Binding AiConfig.GeminiApiKey, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" ToolTip="Kosongkan untuk memakai parser lokal bawaan, atau isi Gemini API Key gratis agar AI jauh lebih cerdas."/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Margin="4,0,4,0">
+                                    <TextBlock Text="Model Gemini:" FontSize="11.5" FontWeight="SemiBold" Foreground="#334155" Margin="0,0,0,4"/>
+                                    <TextBox Text="{Binding AiConfig.GeminiModel, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2" Margin="8,0,0,0">
+                                    <TextBlock Text="Browser (Auto/Brave/Chrome/Edge):" FontSize="11.5" FontWeight="SemiBold" Foreground="#334155" Margin="0,0,0,4"/>
+                                    <TextBox Text="{Binding AiConfig.PreferredBrowser, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                </StackPanel>
+                            </Grid>
+
+                            <!-- Brankas Profil Aplikasi Web -->
+                            <Border Background="#EEF2FF" BorderBrush="#C7D2FE" BorderThickness="1" CornerRadius="6" Padding="12" Margin="0,0,0,12">
+                                <StackPanel>
+                                    <TextBlock Text="🔐 Brankas Profil Aplikasi Web (Agar Tidak Perlu Ketik Password di Telegram)" FontSize="12.5" FontWeight="Bold" Foreground="#3730A3" Margin="0,0,0,8"/>
+                                    <Grid Margin="0,0,0,8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="1.8*"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" Margin="0,0,6,0">
+                                            <TextBlock Text="Nama Pendek:" FontSize="11" Foreground="#475569"/>
+                                            <TextBox Text="{Binding NewProfileName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" ToolTip="Contoh: presensi"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1" Margin="4,0,4,0">
+                                            <TextBlock Text="URL Login Web:" FontSize="11" Foreground="#475569"/>
+                                            <TextBox Text="{Binding NewProfileUrl, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" ToolTip="Contoh: https://darsana.airnavsub.id/login"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2" Margin="4,0,4,0">
+                                            <TextBlock Text="Username:" FontSize="11" Foreground="#475569"/>
+                                            <TextBox Text="{Binding NewProfileUsername, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="3" Margin="4,0,6,0">
+                                            <TextBlock Text="Password:" FontSize="11" Foreground="#475569"/>
+                                            <TextBox Text="{Binding NewProfilePassword, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                        </StackPanel>
+                                        <Button Grid.Column="4" Content="➕ Tambah" Command="{Binding AddWebProfileCommand}"
+                                                VerticalAlignment="Bottom" Background="#4338CA" Foreground="#FFFFFF"
+                                                FontWeight="Bold" FontSize="11.5" Padding="10,7" BorderThickness="0" Cursor="Hand"/>
+                                    </Grid>
+
+                                    <ItemsControl ItemsSource="{Binding WebProfiles}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="4" Padding="8,5" Margin="0,3,0,0">
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding Name}" FontWeight="Bold" Foreground="#312E81" Margin="0,0,8,0"/>
+                                                            <TextBlock Text="{Binding Url}" Foreground="#475569" Margin="0,0,8,0"/>
+                                                            <TextBlock Text="{Binding Username}" Foreground="#64748B" FontStyle="Italic"/>
+                                                        </StackPanel>
+                                                        <Button Grid.Column="1" Content="🗑️ Hapus"
+                                                                Command="{Binding DataContext.RemoveWebProfileCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                CommandParameter="{Binding}"
+                                                                Background="#FEE2E2" Foreground="#B91C1C" FontSize="11" Padding="8,3" BorderThickness="0" Cursor="Hand"/>
+                                                    </Grid>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                    <TextBlock Text="{Binding AiProfileStatusText}" FontSize="11.5" FontWeight="SemiBold" Foreground="#4338CA" Margin="0,6,0,0"/>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Database MySQL Lokal (Read-Only SELECT) -->
+                            <Border Background="#F8FAFC" BorderBrush="#CBD5E1" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,12">
+                                <StackPanel>
+                                    <TextBlock Text="🗄️ Database MySQL Lokal (Read-Only SELECT — XAMPP)" FontSize="12" FontWeight="Bold" Foreground="#334155" Margin="0,0,0,6"/>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="0.6*"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="1.2*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" Margin="0,0,6,0">
+                                            <TextBlock Text="Host:" FontSize="11" Foreground="#475569"/>
+                                            <TextBox Text="{Binding AiConfig.LocalDbHost, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1" Margin="4,0,4,0">
+                                            <TextBlock Text="Port:" FontSize="11" Foreground="#475569"/>
+                                            <TextBox Text="{Binding AiConfig.LocalDbPort, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2" Margin="4,0,4,0">
+                                            <TextBlock Text="User:" FontSize="11" Foreground="#475569"/>
+                                            <TextBox Text="{Binding AiConfig.LocalDbUser, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="3" Margin="4,0,4,0">
+                                            <TextBlock Text="Password:" FontSize="11" Foreground="#475569"/>
+                                            <TextBox Text="{Binding AiConfig.LocalDbPassword, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="4" Margin="6,0,0,0">
+                                            <TextBlock Text="DB Default (opsional):" FontSize="11" Foreground="#475569"/>
+                                            <TextBox Text="{Binding AiConfig.LocalDbDefaultName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" ToolTip="Contoh: presensi"/>
+                                        </StackPanel>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+
+                            <StackPanel Orientation="Horizontal">
+                                <Button Content="💾  Simpan Konfigurasi AI &amp; Mode"
+                                        Command="{Binding SaveSettingsCommand}"
+                                        Background="#4338CA" Foreground="#FFFFFF"
+                                        FontWeight="Bold" FontSize="12.5"
+                                        Padding="14,9" Margin="0,0,8,0" BorderThickness="0" Cursor="Hand"/>
+                                <Button Content="📸  Tes Foto Layar ➔ Telegram"
+                                        Command="{Binding TestDesktopScreenshotToTelegramCommand}"
+                                        Background="#0F766E" Foreground="#FFFFFF"
+                                        FontWeight="SemiBold" FontSize="12.5"
+                                        Padding="14,9" BorderThickness="0" Cursor="Hand"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
                     
                     <!-- SAP Settings -->
                     <Border Style="{StaticResource CardPanel}">

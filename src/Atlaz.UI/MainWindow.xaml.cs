@@ -18,6 +18,15 @@ public partial class MainWindow : Window
         InitializeComponent();
         InitializeSystemTray();
         Closing += MainWindow_Closing;
+
+        var startInTray = Environment.GetCommandLineArgs()
+            .Any(a => string.Equals(a, "--tray", StringComparison.OrdinalIgnoreCase));
+        if (startInTray)
+        {
+            ShowInTaskbar = false;
+            WindowState = WindowState.Minimized;
+            Loaded += (_, _) => Hide();
+        }
     }
 
     private void InitializeSystemTray()
@@ -55,6 +64,7 @@ public partial class MainWindow : Window
 
     private void RestoreFromTray()
     {
+        ShowInTaskbar = true;
         Show();
         WindowState = WindowState.Normal;
         Activate();

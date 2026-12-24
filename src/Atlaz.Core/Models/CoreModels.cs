@@ -488,3 +488,169 @@ public class TransferResult
     public string ArchivedFilePath { get; set; } = string.Empty;
     public string ProtocolUsed { get; set; } = string.Empty;
 }
+
+public partial class AiAgentConfig : ObservableObject
+{
+    /// <summary>
+    /// "Server" (Lengkap: SAP, Darsana, MyInvoice, Backup, AI Agent) atau "Personal" (PC Pribadi Ringan: AI Agent &amp; Kontrol PC).
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsServerMode))]
+    [NotifyPropertyChangedFor(nameof(IsPersonalMode))]
+    private string _deviceMode = "Server";
+
+    [ObservableProperty]
+    private bool _aiAgentEnabled = true;
+
+    [ObservableProperty]
+    private string _geminiApiKey = string.Empty;
+
+    [ObservableProperty]
+    private string _geminiModel = "gemini-3.5-flash-lite";
+
+    /// <summary>
+    /// "Auto", "Chrome", atau "Edge"
+    /// </summary>
+    [ObservableProperty]
+    private string _preferredBrowser = "Auto";
+
+    [ObservableProperty]
+    private bool _allowWebcamCapture = false;
+
+    [ObservableProperty]
+    private bool _runAtWindowsStartup = false;
+
+    [ObservableProperty]
+    private string _localDbHost = "127.0.0.1";
+
+    [ObservableProperty]
+    private string _localDbPort = "3306";
+
+    [ObservableProperty]
+    private string _localDbUser = "root";
+
+    [ObservableProperty]
+    private string _localDbPassword = string.Empty;
+
+    [ObservableProperty]
+    private string _localDbDefaultName = string.Empty;
+
+    [ObservableProperty]
+    private string _mysqlExePath = @"C:\xampp\mysql\bin\mysql.exe";
+
+    public bool IsServerMode => !string.Equals(DeviceMode, "Personal", StringComparison.OrdinalIgnoreCase);
+    public bool IsPersonalMode => string.Equals(DeviceMode, "Personal", StringComparison.OrdinalIgnoreCase);
+}
+
+public class WebAppProfile
+{
+    public string Name { get; set; } = string.Empty;
+    public string Url { get; set; } = string.Empty;
+    public string Username { get; set; } = string.Empty;
+    public string Password { get; set; } = string.Empty;
+}
+
+public class AiActionPlan
+{
+    [JsonPropertyName("action")]
+    public string Action { get; set; } = "unknown"; // youtube_play, web_capture, desktop_screenshot, browser_close, system_health, list_tasks, cancel_task, unknown
+
+    [JsonPropertyName("schedule_at")]
+    public string ScheduleAt { get; set; } = "now"; // "now" atau "yyyy-MM-dd HH:mm"
+
+    [JsonPropertyName("profile_name")]
+    public string? ProfileName { get; set; }
+
+    [JsonPropertyName("url")]
+    public string? Url { get; set; }
+
+    [JsonPropertyName("username")]
+    public string? Username { get; set; }
+
+    [JsonPropertyName("password")]
+    public string? Password { get; set; }
+
+    [JsonPropertyName("query")]
+    public string? Query { get; set; }
+
+    [JsonPropertyName("fullscreen")]
+    public bool FullScreen { get; set; } = false;
+
+    [JsonPropertyName("volume")]
+    public int? VolumePercent { get; set; }
+
+    [JsonPropertyName("visible")]
+    public bool Visible { get; set; } = true;
+
+    [JsonPropertyName("send_screenshot")]
+    public bool SendScreenshot { get; set; } = false;
+
+    [JsonPropertyName("steps")]
+    public List<BrowserStep>? Steps { get; set; }
+
+    [JsonPropertyName("powershell")]
+    public string? PowerShellScript { get; set; }
+
+    [JsonPropertyName("database")]
+    public string? DatabaseName { get; set; }
+
+    [JsonPropertyName("sql")]
+    public string? SqlQuery { get; set; }
+
+    [JsonPropertyName("task_id")]
+    public string? TaskId { get; set; }
+
+    [JsonPropertyName("summary")]
+    public string Summary { get; set; } = string.Empty;
+
+    [JsonPropertyName("reply")]
+    public string? Reply { get; set; }
+}
+
+public class ScheduledAiTask
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N")[..6].ToUpperInvariant();
+    public DateTime ScheduledAt { get; set; }
+    public string OriginalPrompt { get; set; } = string.Empty;
+    public AiActionPlan Plan { get; set; } = new();
+    public bool Executed { get; set; } = false;
+}
+
+public class BrowserActionResult
+{
+    public bool Success { get; set; }
+    public string Message { get; set; } = string.Empty;
+    public byte[]? ScreenshotPng { get; set; }
+    public string? PageTitle { get; set; }
+    public string? FinalUrl { get; set; }
+}
+
+public class BrowserStep
+{
+    [JsonPropertyName("op")]
+    public string Op { get; set; } = string.Empty; // goto, wait, click, type, login, eval, screenshot
+
+    [JsonPropertyName("url")]
+    public string? Url { get; set; }
+
+    [JsonPropertyName("selector")]
+    public string? Selector { get; set; }
+
+    [JsonPropertyName("text")]
+    public string? Text { get; set; }
+
+    [JsonPropertyName("press_enter")]
+    public bool PressEnter { get; set; } = false;
+
+    [JsonPropertyName("username")]
+    public string? Username { get; set; }
+
+    [JsonPropertyName("password")]
+    public string? Password { get; set; }
+
+    [JsonPropertyName("js")]
+    public string? Js { get; set; }
+
+    [JsonPropertyName("ms")]
+    public int Ms { get; set; } = 2000;
+}

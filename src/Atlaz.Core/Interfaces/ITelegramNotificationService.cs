@@ -61,4 +61,15 @@ public interface ITelegramNotificationService
     /// Daftarkan daftar perintah resmi ke tombol Menu Telegram (setMyCommands).
     /// </summary>
     Task RegisterBotCommandsAsync(TelegramConfig config, CancellationToken ct = default);
+
+    /// <summary>
+    /// Kirim gambar (PNG/JPG) ke Telegram beserta caption (misal screenshot layar atau capture halaman web).
+    /// </summary>
+    Task<(bool Success, string Message)> SendPhotoAsync(
+        TelegramConfig config,
+        byte[] photoBytes,
+        string fileName,
+        string caption,
+        string[][]? keyboardRows = null,
+        CancellationToken ct = default);
 }

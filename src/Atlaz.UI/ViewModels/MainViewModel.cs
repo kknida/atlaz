@@ -5,6 +5,8 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Atlaz.Core.Interfaces;
 using Atlaz.Core.Models;
+using Atlaz.Infrastructure.Ai;
+using Atlaz.Infrastructure.Browser;
 using Atlaz.Infrastructure.MyInvoice;
 using Atlaz.Infrastructure.Notification;
 using Atlaz.Infrastructure.Sap;
@@ -27,7 +29,10 @@ public partial class MainViewModel : ObservableObject
     private readonly IWatchdogService _watchdogService;
     private readonly IMyInvoiceSapService _myInvoiceSapService;
     private readonly IMyInvoiceBackupService _myInvoiceBackupService;
+    private readonly IAiAgentService _aiAgentService;
+    private readonly IBrowserAutomationService _browserAutomationService;
     private readonly string _configFilePath;
+    private readonly string _aiTasksFilePath;
 
     [ObservableProperty]
     private string _currentView = "Dashboard"; // Dashboard, Scheduler, Settings, History
@@ -74,6 +79,30 @@ public partial class MainViewModel : ObservableObject
 
     [ObservableProperty]
     private MyInvoiceConfig _myInvoiceConfig = new();
+
+    [ObservableProperty]
+    private AiAgentConfig _aiConfig = new();
+
+    [ObservableProperty]
+    private ObservableCollection<WebAppProfile> _webProfiles = new();
+
+    [ObservableProperty]
+    private ObservableCollection<ScheduledAiTask> _scheduledAiTasks = new();
+
+    [ObservableProperty]
+    private string _newProfileName = string.Empty;
+
+    [ObservableProperty]
+    private string _newProfileUrl = string.Empty;
+
+    [ObservableProperty]
+    private string _newProfileUsername = string.Empty;
+
+    [ObservableProperty]
+    private string _newProfilePassword = string.Empty;
+
+    [ObservableProperty]
+    private string _aiProfileStatusText = string.Empty;
 
     [ObservableProperty]
     private string _myInvoiceTestStatusText = string.Empty;
@@ -132,6 +161,10 @@ public partial class MainViewModel : ObservableObject
     private readonly System.Windows.Threading.DispatcherTimer _telegramCommandTimer;
     private bool _isPollingTelegram = false;
     private bool _awaitingNewSapPassword = false;
+    private List<string> _pendingFileConfirmations = new();
+    private bool _pendingFileSendScreenshot = false;
+    private string? _pendingSqlDbName = null;
+    private string? _pendingSqlUpdateQuery = null;
     private DateTime _lastTriggerDate = DateTime.MinValue;
     private DateTime _lastPreLaunchSapDate = DateTime.MinValue;
     private DateTime _lastHeartbeatSent = DateTime.MinValue;
@@ -158,12 +191,16 @@ public partial class MainViewModel : ObservableObject
         _watchdogService = new WatchdogService();
         _myInvoiceSapService = new MyInvoiceSapService();
         _myInvoiceBackupService = new MyInvoiceBackupService();
+        _aiAgentService = new AiAgentService();
+        _browserAutomationService = new BrowserAutomationService();
 
         var appData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Atlaz");
         Directory.CreateDirectory(appData);
         _configFilePath = Path.Combine(appData, "config.json");
+        _aiTasksFilePath = Path.Combine(appData, "ai_tasks.json");
 
         LoadSavedSettings();
+        LoadScheduledAiTasks();
 
         // Cek instalasi SAP GUI lokal
         var sapInstalled = _sapAutomationService.IsSapGuiInstalled();
@@ -1475,11 +1512,18 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
-    private static string[][] GetMainTelegramKeyboard() => new[]
-    {
-        new[] { "📄 Menu MyInvoice", "🌐 Menu Darsana" },
-        new[] { "🖥️ Cek Server / SAP", "⚡ Nyalakan PC" }
-    };
+    private string[][] GetMainTelegramKeyboard() => AiConfig.IsPersonalMode
+        ? new[]
+        {
+            new[] { "📸 Foto Layar PC", "🛑 Tutup Browser / Media" },
+            new[] { "📋 Daftar Tugas AI", "🖥️ Cek Kesehatan PC" },
+            new[] { "💡 Panduan AI Agent" }
+        }
+        : new[]
+        {
+            new[] { "📄 Menu MyInvoice", "🌐 Menu Darsana" },
+            new[] { "🖥️ Cek Server / SAP", "⚡ Nyalakan PC" }
+        };
 
     private static string[][] GetMyInvoiceTelegramKeyboard() => new[]
     {
@@ -1497,7 +1541,9 @@ public partial class MainViewModel : ObservableObject
 
     private static string[][] GetServerTelegramKeyboard() => new[]
     {
-        new[] { "📊 Cek Status", "🔑 Ubah Password SAP" },
+        new[] { "📊 Cek Status", "📸 Foto Layar PC" },
+        new[] { "🖥️ Cek Kesehatan PC", "📋 Daftar Tugas AI" },
+        new[] { "🛑 Tutup Browser / Media", "🔑 Ubah Password SAP" },
         new[] { "⬅️ Kembali ke Menu Utama" }
     };
 
@@ -1520,6 +1566,76 @@ public partial class MainViewModel : ObservableObject
     {
         var trimmed = rawCmd.Trim();
         if (string.IsNullOrWhiteSpace(trimmed)) return;
+
+        // Jika bot sedang menunggu konfirmasi eksekusi SQL UPDATE dari user
+        if (!string.IsNullOrWhiteSpace(_pendingSqlUpdateQuery))
+        {
+            var lowerReply = trimmed.ToLowerInvariant();
+            if (lowerReply is "/batal" or "batal" or "tidak" or "no" or "❌ batal" || trimmed == "🔄 Menu Utama")
+            {
+                _pendingSqlUpdateQuery = null;
+                _pendingSqlDbName = null;
+                await _telegramService.SendMessageWithKeyboardAsync(TelegramConfig, "❎ Eksekusi SQL UPDATE dibatalkan.", GetMainTelegramKeyboard());
+                return;
+            }
+
+            if (lowerReply is "ok" or "oke" or "ya" or "yes" or "y" or "✅ ya, jalankan update")
+            {
+                var db = _pendingSqlDbName;
+                var sql = _pendingSqlUpdateQuery;
+                _pendingSqlUpdateQuery = null;
+                _pendingSqlDbName = null;
+                await RunValidatedLocalDbSqlAsync(db, sql, isWrite: true);
+                return;
+            }
+
+            _pendingSqlUpdateQuery = null;
+            _pendingSqlDbName = null;
+        }
+
+        // Jika bot sedang menunggu konfirmasi pembukaan file dari user
+        if (_pendingFileConfirmations.Count > 0)
+        {
+            var lowerReply = trimmed.ToLowerInvariant();
+            if (lowerReply is "/batal" or "batal" or "tidak" or "no" or "❌ batal" || trimmed == "🔄 Menu Utama")
+            {
+                _pendingFileConfirmations.Clear();
+                _pendingFileSendScreenshot = false;
+                await _telegramService.SendMessageWithKeyboardAsync(TelegramConfig, "❎ Pembukaan file dibatalkan.", GetMainTelegramKeyboard());
+                return;
+            }
+
+            string? chosenPath = null;
+            if (lowerReply is "ok" or "oke" or "ya" or "yes" or "y" or "buka" or "✅ ya, buka file ini")
+            {
+                chosenPath = _pendingFileConfirmations[0];
+            }
+            else if (int.TryParse(trimmed, out int idx) && idx >= 1 && idx <= _pendingFileConfirmations.Count)
+            {
+                chosenPath = _pendingFileConfirmations[idx - 1];
+            }
+            else if (trimmed.StartsWith("📂 "))
+            {
+                var numPart = trimmed.Substring(3).Split('.')[0].Trim();
+                if (int.TryParse(numPart, out int btnIdx) && btnIdx >= 1 && btnIdx <= _pendingFileConfirmations.Count)
+                {
+                    chosenPath = _pendingFileConfirmations[btnIdx - 1];
+                }
+            }
+
+            if (chosenPath != null)
+            {
+                var doCap = _pendingFileSendScreenshot;
+                _pendingFileConfirmations.Clear();
+                _pendingFileSendScreenshot = false;
+                await OpenLocalFileAndNotifyAsync(chosenPath, doCap);
+                return;
+            }
+
+            // Jika user mengirim perintah baru lain, bersihkan pending confirmation dan lanjut proses biasa
+            _pendingFileConfirmations.Clear();
+            _pendingFileSendScreenshot = false;
+        }
 
         // Jika bot sedang menunggu input Password SAP baru dari user
         if (_awaitingNewSapPassword)
@@ -1573,6 +1689,11 @@ public partial class MainViewModel : ObservableObject
         else if (trimmed == "📥 Tarik Stream MyInvoice") trimmed = "/tarikstream";
         else if (trimmed == "💾 Backup MyInvoice") trimmed = "/backup";
         else if (trimmed == "🔑 Ubah Password SAP") trimmed = "/setpasssap";
+        else if (trimmed == "📸 Foto Layar PC") trimmed = "/ss";
+        else if (trimmed == "🖥️ Cek Kesehatan PC") trimmed = "/health";
+        else if (trimmed == "📋 Daftar Tugas AI") trimmed = "/listtugas";
+        else if (trimmed == "🛑 Tutup Browser / Media") trimmed = "/tutupbrowser";
+        else if (trimmed == "💡 Panduan AI Agent") trimmed = "/panduanai";
         else if (trimmed == "🔄 Menu Utama" || trimmed == "⬅️ Kembali ke Menu Utama") trimmed = "/menu";
         else if (trimmed.StartsWith("⚡ Nyalakan:", StringComparison.OrdinalIgnoreCase))
         {
@@ -1580,7 +1701,15 @@ public partial class MainViewModel : ObservableObject
             trimmed = $"/wake {pcName}";
         }
 
-        if (!trimmed.StartsWith("/")) return;
+        // Jika bukan perintah /slash, teruskan ke AI Custom Agent (bahasa manusia bebas!)
+        if (!trimmed.StartsWith("/"))
+        {
+            if (AiConfig.AiAgentEnabled)
+            {
+                await HandleFreeTextAiCommandAsync(trimmed);
+            }
+            return;
+        }
 
         var parts = trimmed.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length == 0) return;
@@ -1652,6 +1781,29 @@ public partial class MainViewModel : ObservableObject
                 targetLabel = WolDevices[0].Name;
             }
 
+            // Cek apakah komputer target sudah menyala di jaringan lokal (via hostname atau ARP/MAC)
+            bool alreadyOnline = await IsTargetPcOnlineAsync(targetLabel, targetMac);
+            if (alreadyOnline)
+            {
+                ExecutionHistory.Insert(0, new ExecutionHistoryItem
+                {
+                    Timestamp = DateTime.Now,
+                    Step = $"Telegram WoL ({targetLabel})",
+                    FileName = targetMac,
+                    RecordCount = 1,
+                    Status = BotStatus.Success,
+                    Message = $"Komputer '{targetLabel}' sudah dalam kondisi menyala."
+                });
+
+                await _telegramService.SendMessageWithKeyboardAsync(
+                    TelegramConfig,
+                    $"✅ <b>[WAKE-ON-LAN]</b>\n" +
+                    $"Komputer: <b>{System.Net.WebUtility.HtmlEncode(targetLabel)}</b> (<code>{System.Net.WebUtility.HtmlEncode(targetMac)}</code>)\n" +
+                    $"Status: <b>Komputer SUDAH NYALA</b> (terdeteksi aktif di jaringan).",
+                    GetMainTelegramKeyboard());
+                return;
+            }
+
             var res = _telegramService.SendWakeOnLan(targetMac);
 
             ExecutionHistory.Insert(0, new ExecutionHistoryItem
@@ -1665,14 +1817,33 @@ public partial class MainViewModel : ObservableObject
             });
 
             var icon = res.Success ? "⚡" : "❌";
-            await _telegramService.SendMessageAsync(
+            await _telegramService.SendMessageWithKeyboardAsync(
                 TelegramConfig,
                 $"{icon} <b>[WAKE-ON-LAN]</b>\n" +
                 $"Pengirim (Server): <code>{Environment.MachineName}</code>\n" +
-                $"Komputer: <b>{System.Net.WebUtility.HtmlEncode(targetLabel)}</b>\n" +
-                $"Target MAC: <code>{System.Net.WebUtility.HtmlEncode(targetMac)}</code>\n" +
-                $"Hasil: {System.Net.WebUtility.HtmlEncode(res.Message)}",
-                queueIfOffline: false);
+                $"Komputer: <b>{System.Net.WebUtility.HtmlEncode(targetLabel)}</b> (<code>{System.Net.WebUtility.HtmlEncode(targetMac)}</code>)\n" +
+                $"Status: {(res.Success ? "<b>Komputer kondisi MATI — akan dinyalakan sekarang...</b>" : System.Net.WebUtility.HtmlEncode(res.Message))}",
+                GetMainTelegramKeyboard());
+
+            // Pantau di latar belakang hingga 45 detik untuk memberi kabar begitu komputer benar-benar sudah menyala
+            if (res.Success)
+            {
+                _ = Task.Run(async () =>
+                {
+                    for (int attempt = 0; attempt < 9; attempt++)
+                    {
+                        await Task.Delay(5000);
+                        if (await IsTargetPcOnlineAsync(targetLabel, targetMac))
+                        {
+                            await _telegramService.SendMessageWithKeyboardAsync(
+                                TelegramConfig,
+                                $"✅ <b>[WAKE-ON-LAN]</b>\nKomputer <b>{System.Net.WebUtility.HtmlEncode(targetLabel)}</b> <b>SUDAH NYALA!</b>",
+                                GetMainTelegramKeyboard());
+                            return;
+                        }
+                    }
+                });
+            }
         }
         else if (cmd is "/listpc" or "/pc" or "/list")
         {
@@ -1812,18 +1983,1397 @@ public partial class MainViewModel : ObservableObject
                     queueIfOffline: false);
             }
         }
-        else if (cmd is "/help" or "/start" or "/menu")
+        else if (cmd is "/ss" or "/screenshot" or "/fotolayar")
+        {
+            await ExecuteAiActionPlanAsync(new AiActionPlan { Action = "desktop_screenshot", Summary = "Foto layar desktop PC" }, "Manual /ss");
+        }
+        else if (cmd is "/webcam" or "/kamera")
+        {
+            await ExecuteAiActionPlanAsync(new AiActionPlan { Action = "webcam_photo", Summary = "Ambil foto dari webcam PC" }, "Manual /webcam");
+        }
+        else if (cmd is "/health" or "/kesehatan")
+        {
+            await ExecuteAiActionPlanAsync(new AiActionPlan { Action = "system_health", Summary = "Cek kesehatan PC" }, "Manual /health");
+        }
+        else if (cmd is "/tutupbrowser" or "/stopbrowser" or "/stopyoutube")
+        {
+            await ExecuteAiActionPlanAsync(new AiActionPlan { Action = "browser_close", Summary = "Tutup browser aktif" }, "Manual /tutupbrowser");
+        }
+        else if (cmd is "/listtugas" or "/tugas")
+        {
+            await SendScheduledAiTasksListAsync();
+        }
+        else if (cmd is "/bataltugas")
+        {
+            var idArg = parts.Length > 1 ? parts[1].Trim().ToUpperInvariant() : "ALL";
+            await CancelScheduledAiTaskAsync(idArg);
+        }
+        else if (cmd is "/panduanai")
         {
             await _telegramService.SendMessageWithKeyboardAsync(
                 TelegramConfig,
-                $"🤖 <b>[MENU SHORTCUT DARBOT - DARSONO ROBOT]</b>\n" +
-                $"Silakan pilih tombol di bawah tanpa perlu mengetik:\n\n" +
-                $"• <b>📊 Cek Status</b> — Status Darbot &amp; SAP GUI\n" +
-                $"• <b>🚀 Upload Semua</b> — SAP + Movement + Enroute + Terminal\n" +
-                $"• <b>📑 / ✈️ / 🛫 / 🏢</b> — Upload satu per satu\n" +
-                $"• <b>⚡ Nyalakan PC (Daftar)</b> — Pilih &amp; nyalakan komputer via Wake-on-LAN",
+                "🤖 <b>[PANDUAN AI CUSTOM AGENT DARBOT]</b>\n" +
+                $"Mode Perangkat: <b>{(AiConfig.IsPersonalMode ? "💻 Personal Use" : "🖥️ Server Kantor")}</b>\n\n" +
+                "Kirim pesan bahasa bebas langsung di chat ini:\n" +
+                "• <code>Buka youtube mainkan lagu Padi Kasih Tak Sampai sekarang</code>\n" +
+                "• <code>Buka https://darsana.airnavsub.id capture kirim sekarang</code>\n" +
+                "• <code>Buka presensi capture kirim jam 10 hari ini</code> <i>(pakai profil tersimpan)</i>\n" +
+                "• <code>Buka https://... user admin pass 12345 capture jam 14:30</code>\n" +
+                "• <code>Foto layar PC sekarang</code>\n" +
+                "• <code>Tutup browser</code> / <code>Stop youtube</code>\n" +
+                "• <code>/listtugas</code> atau <code>/bataltugas ALL</code>",
                 GetMainTelegramKeyboard());
         }
+        else if (cmd is "/help" or "/start" or "/menu")
+        {
+            var menuText = AiConfig.IsPersonalMode
+                ? $"🤖 <b>[DARBOT PERSONAL AGENT — {System.Net.WebUtility.HtmlEncode(Environment.MachineName)}]</b>\n" +
+                  "Mode: <b>💻 Personal Use (Ringan)</b>\n" +
+                  "Ketik perintah bebas apa saja (YouTube, buka web + capture, foto layar, jadwal tugas) atau pakai tombol di bawah:"
+                : $"🤖 <b>[MENU SHORTCUT DARBOT - DARSONO ROBOT]</b>\n" +
+                  "Mode: <b>🖥️ Server Kantor</b>\n" +
+                  "Pilih kategori menu di bawah, atau langsung ketik perintah bebas AI Agent (misal: <i>Buka youtube mainkan lagu Padi sekarang</i>):";
+
+            await _telegramService.SendMessageWithKeyboardAsync(
+                TelegramConfig,
+                menuText,
+                GetMainTelegramKeyboard());
+        }
+    }
+
+    [RelayCommand]
+    private void SetDeviceMode(string mode)
+    {
+        AiConfig.DeviceMode = string.Equals(mode, "Personal", StringComparison.OrdinalIgnoreCase) ? "Personal" : "Server";
+        SaveSettings();
+        StatusMessage = AiConfig.IsPersonalMode
+            ? "💻 Mode Personal Use aktif — fitur server (SAP/Darsana/MyInvoice) dinonaktifkan otomatis agar ringan."
+            : "🖥️ Mode Server aktif — seluruh otomasi kantor & AI Agent aktif.";
+    }
+
+    [RelayCommand]
+    private void AddWebProfile()
+    {
+        var name = (NewProfileName ?? string.Empty).Trim();
+        var url = (NewProfileUrl ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(url))
+        {
+            AiProfileStatusText = "⚠️ Nama Profil dan URL Web wajib diisi.";
+            return;
+        }
+
+        if (!url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+            !url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        {
+            url = "https://" + url;
+        }
+
+        var existing = WebProfiles.FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
+        if (existing != null) WebProfiles.Remove(existing);
+
+        WebProfiles.Add(new WebAppProfile
+        {
+            Name = name,
+            Url = url,
+            Username = (NewProfileUsername ?? string.Empty).Trim(),
+            Password = NewProfilePassword ?? string.Empty
+        });
+
+        NewProfileName = string.Empty;
+        NewProfileUrl = string.Empty;
+        NewProfileUsername = string.Empty;
+        NewProfilePassword = string.Empty;
+        SaveSettings();
+        AiProfileStatusText = $"✅ Profil web '{name}' berhasil disimpan (panggil dari Telegram tanpa ketik password!).";
+    }
+
+    [RelayCommand]
+    private void RemoveWebProfile(WebAppProfile? profile)
+    {
+        if (profile == null) return;
+        WebProfiles.Remove(profile);
+        SaveSettings();
+        AiProfileStatusText = $"🗑️ Profil web '{profile.Name}' dihapus.";
+    }
+
+    [RelayCommand]
+    public async Task TestDesktopScreenshotToTelegramAsync()
+    {
+        await ExecuteAiActionPlanAsync(
+            new AiActionPlan { Action = "desktop_screenshot", Summary = "Tes Foto Layar Desktop dari UI Darbot" },
+            "Tes UI Darbot");
+    }
+
+    private async Task HandleFreeTextAiCommandAsync(string userMessage)
+    {
+        try
+        {
+            StatusMessage = $"🤖 AI Agent memproses: {userMessage}";
+            var plan = await _aiAgentService.PlanActionAsync(userMessage, AiConfig, WebProfiles);
+
+            if (string.Equals(plan.Action, "unknown", StringComparison.OrdinalIgnoreCase))
+            {
+                await _telegramService.SendMessageWithKeyboardAsync(
+                    TelegramConfig,
+                    plan.Reply ?? "Maaf Pak, saya belum memahami perintah tersebut. Ketik /panduanai untuk melihat contoh.",
+                    GetMainTelegramKeyboard());
+                return;
+            }
+
+            // Jika punya profil web tersimpan yang cocok, isi URL/User/Pass secara lokal (password tidak pernah dikirim ke Gemini)
+            if (string.Equals(plan.Action, "web_capture", StringComparison.OrdinalIgnoreCase))
+            {
+                WebAppProfile? prof = null;
+                if (!string.IsNullOrWhiteSpace(plan.ProfileName))
+                {
+                    prof = WebProfiles.FirstOrDefault(p => string.Equals(p.Name, plan.ProfileName.Trim(), StringComparison.OrdinalIgnoreCase));
+                }
+                prof ??= WebProfiles.FirstOrDefault(p => !string.IsNullOrWhiteSpace(p.Name) && userMessage.Contains(p.Name, StringComparison.OrdinalIgnoreCase));
+
+                if (prof != null)
+                {
+                    if (string.IsNullOrWhiteSpace(plan.Url)) plan.Url = prof.Url;
+                    if (string.IsNullOrWhiteSpace(plan.Username)) plan.Username = prof.Username;
+                    if (string.IsNullOrWhiteSpace(plan.Password)) plan.Password = prof.Password;
+                    plan.ProfileName = prof.Name;
+                }
+            }
+
+            // Cross-check waktu jadwal dari teks asli jika Gemini lupa mengisi schedule_at
+            var rawSched = (plan.ScheduleAt ?? string.Empty).Trim();
+            if (string.IsNullOrWhiteSpace(rawSched) || string.Equals(rawSched, "now", StringComparison.OrdinalIgnoreCase))
+            {
+                var detectedLocalSched = AiAgentService.ExtractScheduleTime(userMessage.ToLowerInvariant(), DateTime.Now);
+                if (!string.Equals(detectedLocalSched, "now", StringComparison.OrdinalIgnoreCase))
+                {
+                    rawSched = detectedLocalSched;
+                    plan.ScheduleAt = rawSched;
+                }
+            }
+
+            // Cek apakah perintah dijadwalkan di masa depan (dukung format spasi, ISO T, maupun HH:mm)
+            DateTime scheduledTime = DateTime.MinValue;
+            bool hasValidSchedule = false;
+            if (!string.IsNullOrWhiteSpace(rawSched) &&
+                !string.Equals(rawSched, "now", StringComparison.OrdinalIgnoreCase))
+            {
+                var schedFormats = new[]
+                {
+                    "yyyy-MM-dd HH:mm", "yyyy-MM-dd H:mm", "yyyy-MM-dd HH:mm:ss",
+                    "yyyy-MM-ddTHH:mm", "yyyy-MM-ddTHH:mm:ss", "dd-MM-yyyy HH:mm"
+                };
+                if (DateTime.TryParseExact(rawSched, schedFormats, System.Globalization.CultureInfo.InvariantCulture,
+                        System.Globalization.DateTimeStyles.None, out scheduledTime) ||
+                    DateTime.TryParse(rawSched, out scheduledTime))
+                {
+                    hasValidSchedule = true;
+                }
+            }
+
+            if (hasValidSchedule && scheduledTime > DateTime.Now.AddSeconds(5))
+            {
+                var task = new ScheduledAiTask
+                {
+                    ScheduledAt = scheduledTime,
+                    OriginalPrompt = userMessage,
+                    Plan = plan,
+                    Executed = false
+                };
+                ScheduledAiTasks.Add(task);
+                SaveScheduledAiTasks();
+
+                ExecutionHistory.Insert(0, new ExecutionHistoryItem
+                {
+                    Timestamp = DateTime.Now,
+                    Step = "AI Agent (Dijadwalkan)",
+                    FileName = task.Id,
+                    RecordCount = 1,
+                    Status = BotStatus.Success,
+                    Message = $"Dijadwalkan {scheduledTime:dd/MM/yyyy HH:mm}: {plan.Summary}"
+                });
+
+                await _telegramService.SendMessageWithKeyboardAsync(
+                    TelegramConfig,
+                    $"⏰ <b>[TUGAS AI DIJADWALKAN]</b>\n" +
+                    $"• ID Tugas: <code>{task.Id}</code>\n" +
+                    $"• Waktu Eksekusi: <b>{scheduledTime:dd/MM/yyyy HH:mm} WIB</b>\n" +
+                    $"• Rencana Aksi: {System.Net.WebUtility.HtmlEncode(plan.Summary)}\n\n" +
+                    $"<i>Ketik <code>/listtugas</code> untuk melihat daftar atau <code>/bataltugas {task.Id}</code> untuk membatalkan.</i>",
+                    GetMainTelegramKeyboard());
+                return;
+            }
+
+            // Eksekusi langsung sekarang
+            await ExecuteAiActionPlanAsync(plan, userMessage);
+        }
+        catch (Exception ex)
+        {
+            await _telegramService.SendMessageWithKeyboardAsync(
+                TelegramConfig,
+                $"❌ <b>[AI AGENT ERROR]</b>\nDetail: {System.Net.WebUtility.HtmlEncode(ex.Message)}",
+                GetMainTelegramKeyboard());
+        }
+    }
+
+    private async Task ExecuteAiActionPlanAsync(AiActionPlan plan, string sourcePrompt)
+    {
+        var action = (plan.Action ?? "unknown").Trim().ToLowerInvariant();
+        try
+        {
+            if (action == "desktop_screenshot")
+            {
+                var png = CaptureDesktopScreenshotPng();
+                if (png != null && png.Length > 0)
+                {
+                    var caption = $"📸 <b>[FOTO LAYAR PC]</b>\nPC: <code>{System.Net.WebUtility.HtmlEncode(Environment.MachineName)}</code>\nWaktu: <code>{DateTime.Now:dd/MM/yyyy HH:mm:ss} WIB</code>";
+                    await _telegramService.SendPhotoAsync(TelegramConfig, png, $"desktop_{DateTime.Now:yyyyMMdd_HHmmss}.png", caption, GetMainTelegramKeyboard());
+                    StatusMessage = "✅ Foto layar PC berhasil dikirim ke Telegram.";
+                }
+                else
+                {
+                    await _telegramService.SendMessageWithKeyboardAsync(TelegramConfig, "❌ Gagal mengambil foto layar desktop PC.", GetMainTelegramKeyboard());
+                }
+            }
+            else if (action == "youtube_play")
+            {
+                var query = string.IsNullOrWhiteSpace(plan.Query) ? "musik santai" : plan.Query.Trim();
+                if (plan.VolumePercent.HasValue)
+                {
+                    SetWindowsMasterVolume(plan.VolumePercent.Value);
+                }
+
+                await _telegramService.SendMessageAsync(
+                    TelegramConfig,
+                    $"🎵 Membuka YouTube di PC <code>{Environment.MachineName}</code> &amp; mencari: <b>{System.Net.WebUtility.HtmlEncode(query)}</b>" +
+                    (plan.FullScreen ? " (Full Screen)" : "") +
+                    (plan.VolumePercent.HasValue ? $" (Volume {plan.VolumePercent}%)" : "") + "...",
+                    queueIfOffline: false);
+
+                var res = await _browserAutomationService.PlayYouTubeAsync(query, AiConfig.PreferredBrowser, plan.FullScreen, plan.VolumePercent);
+                ExecutionHistory.Insert(0, new ExecutionHistoryItem
+                {
+                    Timestamp = DateTime.Now,
+                    Step = "AI Agent (YouTube)",
+                    FileName = query,
+                    RecordCount = 1,
+                    Status = res.Success ? BotStatus.Success : BotStatus.Error,
+                    Message = res.Message
+                });
+
+                if (res.Success && res.ScreenshotPng != null && res.ScreenshotPng.Length > 0)
+                {
+                    var caption = $"🎵 <b>[YOUTUBE DIPUTAR]</b>\nJudul: <b>{System.Net.WebUtility.HtmlEncode(res.PageTitle ?? query)}</b>\nPC: <code>{System.Net.WebUtility.HtmlEncode(Environment.MachineName)}</code>\n<i>Ketik \"Tutup browser\" untuk menghentikan.</i>";
+                    await _telegramService.SendPhotoAsync(TelegramConfig, res.ScreenshotPng, "youtube.png", caption, GetMainTelegramKeyboard());
+                }
+                else
+                {
+                    await _telegramService.SendMessageWithKeyboardAsync(
+                        TelegramConfig,
+                        res.Success ? $"🎵 {System.Net.WebUtility.HtmlEncode(res.Message)}" : $"❌ {System.Net.WebUtility.HtmlEncode(res.Message)}",
+                        GetMainTelegramKeyboard());
+                }
+            }
+            else if (action == "set_volume")
+            {
+                int vol = Math.Clamp(plan.VolumePercent ?? 50, 0, 100);
+                SetWindowsMasterVolume(vol);
+                await _telegramService.SendMessageWithKeyboardAsync(
+                    TelegramConfig,
+                    $"🔊 Volume PC <code>{System.Net.WebUtility.HtmlEncode(Environment.MachineName)}</code> berhasil diatur ke <b>{vol}%</b>.",
+                    GetMainTelegramKeyboard());
+            }
+            else if (action == "web_capture")
+            {
+                if (string.IsNullOrWhiteSpace(plan.Url))
+                {
+                    await _telegramService.SendMessageWithKeyboardAsync(TelegramConfig, "⚠️ URL tujuan tidak ditemukan. Sebutkan URL atau nama profil web tersimpan.", GetMainTelegramKeyboard());
+                    return;
+                }
+
+                await _telegramService.SendMessageAsync(
+                    TelegramConfig,
+                    $"🌐 Membuka <code>{System.Net.WebUtility.HtmlEncode(plan.Url)}</code>" +
+                    (!string.IsNullOrWhiteSpace(plan.Username) ? " + login otomatis" : "") + " &amp; mengambil capture halaman...",
+                    queueIfOffline: false);
+
+                var res = await _browserAutomationService.OpenLoginAndCaptureAsync(
+                    plan.Url, plan.Username, plan.Password, AiConfig.PreferredBrowser);
+
+                ExecutionHistory.Insert(0, new ExecutionHistoryItem
+                {
+                    Timestamp = DateTime.Now,
+                    Step = "AI Agent (Web Capture)",
+                    FileName = plan.ProfileName ?? plan.Url,
+                    RecordCount = 1,
+                    Status = res.Success ? BotStatus.Success : BotStatus.Error,
+                    Message = res.Message
+                });
+
+                if (res.Success && res.ScreenshotPng != null && res.ScreenshotPng.Length > 0)
+                {
+                    var caption =
+                        $"🌐 <b>[CAPTURE HALAMAN WEB]</b>\n" +
+                        $"Judul: <b>{System.Net.WebUtility.HtmlEncode(res.PageTitle ?? "-")}</b>\n" +
+                        $"URL: <code>{System.Net.WebUtility.HtmlEncode(res.FinalUrl ?? plan.Url)}</code>\n" +
+                        $"Waktu: <code>{DateTime.Now:dd/MM/yyyy HH:mm:ss} WIB</code>";
+                    await _telegramService.SendPhotoAsync(TelegramConfig, res.ScreenshotPng, "web_capture.png", caption, GetMainTelegramKeyboard());
+                }
+                else
+                {
+                    await _telegramService.SendMessageWithKeyboardAsync(
+                        TelegramConfig,
+                        $"❌ <b>[WEB CAPTURE GAGAL]</b>\n{System.Net.WebUtility.HtmlEncode(res.Message)}",
+                        GetMainTelegramKeyboard());
+                }
+            }
+            else if (action == "browser_steps")
+            {
+                if (plan.VolumePercent.HasValue)
+                {
+                    SetWindowsMasterVolume(plan.VolumePercent.Value);
+                }
+
+                await _telegramService.SendMessageAsync(
+                    TelegramConfig,
+                    $"🌐 Menjalankan aksi browser dinamis: <b>{System.Net.WebUtility.HtmlEncode(plan.Summary)}</b>...",
+                    queueIfOffline: false);
+
+                var res = await _browserAutomationService.ExecuteStepsAsync(
+                    plan.Steps ?? new List<BrowserStep>(),
+                    plan.Visible,
+                    plan.FullScreen,
+                    AiConfig.PreferredBrowser);
+
+                ExecutionHistory.Insert(0, new ExecutionHistoryItem
+                {
+                    Timestamp = DateTime.Now,
+                    Step = "AI Agent (Browser Dinamis)",
+                    FileName = res.FinalUrl ?? "-",
+                    RecordCount = plan.Steps?.Count ?? 0,
+                    Status = res.Success ? BotStatus.Success : BotStatus.Error,
+                    Message = res.Message
+                });
+
+                if (res.Success && res.ScreenshotPng != null && res.ScreenshotPng.Length > 0)
+                {
+                    var caption =
+                        $"🌐 <b>[AKSI BROWSER SELESAI]</b>\n" +
+                        $"Judul: <b>{System.Net.WebUtility.HtmlEncode(res.PageTitle ?? "-")}</b>\n" +
+                        $"URL: <code>{System.Net.WebUtility.HtmlEncode(res.FinalUrl ?? "-")}</code>\n" +
+                        $"PC: <code>{System.Net.WebUtility.HtmlEncode(Environment.MachineName)}</code>";
+                    await _telegramService.SendPhotoAsync(TelegramConfig, res.ScreenshotPng, "browser_action.png", caption, GetMainTelegramKeyboard());
+                }
+                else
+                {
+                    await _telegramService.SendMessageWithKeyboardAsync(
+                        TelegramConfig,
+                        res.Success ? $"✅ {System.Net.WebUtility.HtmlEncode(res.Message)}" : $"❌ {System.Net.WebUtility.HtmlEncode(res.Message)}",
+                        GetMainTelegramKeyboard());
+                }
+            }
+            else if (action == "open_file")
+            {
+                await ExecuteOpenFileActionAsync(plan.Query ?? sourcePrompt, plan.SendScreenshot);
+            }
+            else if (action == "search_files")
+            {
+                await ExecuteSearchFilesActionAsync(plan.Query ?? string.Empty, plan.ProfileName, sourcePrompt, plan.SendScreenshot);
+            }
+            else if (action == "run_powershell")
+            {
+                var script = (plan.PowerShellScript ?? string.Empty).Trim();
+                if (string.IsNullOrWhiteSpace(script))
+                {
+                    await _telegramService.SendMessageWithKeyboardAsync(TelegramConfig, "⚠️ Perintah PowerShell kosong.", GetMainTelegramKeyboard());
+                    return;
+                }
+
+                if (IsDangerousPowerShell(script))
+                {
+                    await _telegramService.SendMessageWithKeyboardAsync(
+                        TelegramConfig,
+                        $"🛡️ <b>[DIBLOKIR PENGAMAN DARBOT]</b>\nPerintah berisiko destruktif ditolak demi keamanan PC Anda:\n<code>{System.Net.WebUtility.HtmlEncode(script)}</code>",
+                        GetMainTelegramKeyboard());
+                    return;
+                }
+
+                await _telegramService.SendMessageAsync(
+                    TelegramConfig,
+                    $"⚡ Menjalankan di PC <code>{Environment.MachineName}</code>: <b>{System.Net.WebUtility.HtmlEncode(plan.Summary)}</b>...",
+                    queueIfOffline: false);
+
+                var (ok, output) = await RunSafePowerShellAsync(script);
+                ExecutionHistory.Insert(0, new ExecutionHistoryItem
+                {
+                    Timestamp = DateTime.Now,
+                    Step = "AI Agent (PowerShell)",
+                    FileName = "-",
+                    RecordCount = 1,
+                    Status = ok ? BotStatus.Success : BotStatus.Error,
+                    Message = plan.Summary
+                });
+
+                var safeOutput = output.Length > 2500 ? output[..2500] + "\n... (dipotong)" : output;
+                var encodedOutput = System.Net.WebUtility.HtmlEncode(safeOutput);
+                if (encodedOutput.Length > 3400) encodedOutput = encodedOutput[..3400] + "\n...";
+
+                var replyBody = string.IsNullOrWhiteSpace(encodedOutput)
+                    ? $"✅ Selesai dijalankan: <b>{System.Net.WebUtility.HtmlEncode(plan.Summary)}</b>\n<i>(Tidak ada output / file yang cocok tidak ditemukan).</i>"
+                    : $"{(ok ? "✅" : "⚠️")} <b>{System.Net.WebUtility.HtmlEncode(plan.Summary)}</b>\n<pre>{encodedOutput}</pre>";
+
+                if (plan.SendScreenshot)
+                {
+                    await Task.Delay(2000);
+                    var png = CaptureDesktopScreenshotPng();
+                    if (png != null && png.Length > 0)
+                    {
+                        var photoCaption = replyBody.Length > 950 ? replyBody[..950] + "..." : replyBody;
+                        await _telegramService.SendPhotoAsync(TelegramConfig, png, "ps_capture.png", photoCaption, GetMainTelegramKeyboard());
+                        return;
+                    }
+                }
+
+                var sendRes = await _telegramService.SendMessageWithKeyboardAsync(TelegramConfig, replyBody, GetMainTelegramKeyboard());
+                if (!sendRes.Success)
+                {
+                    // Fallback jika pesan terlalu panjang atau gagal parse HTML
+                    var plainSummary = $"✅ {plan.Summary}\n\n" + (safeOutput.Length > 1500 ? safeOutput[..1500] + "..." : safeOutput);
+                    await _telegramService.SendMessageWithKeyboardAsync(TelegramConfig, System.Net.WebUtility.HtmlEncode(plainSummary), GetMainTelegramKeyboard());
+                }
+            }
+            else if (action == "chat_reply")
+            {
+                await _telegramService.SendMessageWithKeyboardAsync(
+                    TelegramConfig,
+                    System.Net.WebUtility.HtmlEncode(plan.Reply ?? "Siap Pak!"),
+                    GetMainTelegramKeyboard());
+            }
+            else if (action == "query_local_db")
+            {
+                await ExecuteLocalDbQueryAsync(plan.DatabaseName, plan.SqlQuery, plan.Summary);
+            }
+            else if (action == "webcam_photo")
+            {
+                if (!AiConfig.AllowWebcamCapture)
+                {
+                    await _telegramService.SendMessageWithKeyboardAsync(
+                        TelegramConfig,
+                        "⚠️ <b>Fitur Webcam Belum Diaktifkan.</b>\nDemi privasi &amp; transparansi, centang dulu opsi <b>\"Izinkan Ambil Foto Webcam dari Telegram\"</b> di menu Konfigurasi Sistem Darbot lalu klik Simpan.",
+                        GetMainTelegramKeyboard());
+                    return;
+                }
+
+                await _telegramService.SendMessageAsync(
+                    TelegramConfig,
+                    $"📷 Mengambil foto dari webcam PC <code>{System.Net.WebUtility.HtmlEncode(Environment.MachineName)}</code> (notifikasi ditampilkan di layar)...",
+                    queueIfOffline: false);
+
+                // Tampilkan notifikasi transparan di taskbar Windows agar selalu diketahui pengguna di depan PC
+                ShowTransparentCameraNotice();
+
+                var camRes = await _browserAutomationService.CaptureWebcamAsync(AiConfig.PreferredBrowser);
+                ExecutionHistory.Insert(0, new ExecutionHistoryItem
+                {
+                    Timestamp = DateTime.Now,
+                    Step = "AI Agent (Webcam)",
+                    FileName = camRes.PageTitle ?? "-",
+                    RecordCount = camRes.Success ? 1 : 0,
+                    Status = camRes.Success ? BotStatus.Success : BotStatus.Error,
+                    Message = camRes.Message
+                });
+
+                if (camRes.Success && camRes.ScreenshotPng != null && camRes.ScreenshotPng.Length > 0)
+                {
+                    var caption =
+                        $"📷 <b>[FOTO WEBCAM PC]</b>\n" +
+                        $"Kamera: <b>{System.Net.WebUtility.HtmlEncode(camRes.PageTitle ?? "Webcam")}</b>\n" +
+                        $"PC: <code>{System.Net.WebUtility.HtmlEncode(Environment.MachineName)}</code>\n" +
+                        $"Waktu: <code>{DateTime.Now:dd/MM/yyyy HH:mm:ss} WIB</code>";
+                    await _telegramService.SendPhotoAsync(TelegramConfig, camRes.ScreenshotPng, $"webcam_{DateTime.Now:yyyyMMdd_HHmmss}.png", caption, GetMainTelegramKeyboard());
+                }
+                else
+                {
+                    await _telegramService.SendMessageWithKeyboardAsync(
+                        TelegramConfig,
+                        $"❌ <b>[WEBCAM GAGAL]</b>\n{System.Net.WebUtility.HtmlEncode(camRes.Message)}",
+                        GetMainTelegramKeyboard());
+                }
+            }
+            else if (action == "browser_close")
+            {
+                var closeRes = _browserAutomationService.CloseActiveBrowser();
+                await _telegramService.SendMessageWithKeyboardAsync(
+                    TelegramConfig,
+                    $"🛑 {System.Net.WebUtility.HtmlEncode(closeRes.Message)}",
+                    GetMainTelegramKeyboard());
+            }
+            else if (action == "system_health")
+            {
+                await _telegramService.SendMessageWithKeyboardAsync(
+                    TelegramConfig,
+                    BuildSystemHealthHtml(),
+                    GetMainTelegramKeyboard());
+            }
+            else if (action == "list_tasks")
+            {
+                await SendScheduledAiTasksListAsync();
+            }
+            else if (action == "cancel_task")
+            {
+                await CancelScheduledAiTaskAsync(plan.TaskId ?? "ALL");
+            }
+            else
+            {
+                await _telegramService.SendMessageWithKeyboardAsync(
+                    TelegramConfig,
+                    System.Net.WebUtility.HtmlEncode(plan.Reply ?? $"ℹ️ Perintah diterima ({action}), namun belum ada aksi yang cocok."),
+                    GetMainTelegramKeyboard());
+            }
+        }
+        catch (Exception ex)
+        {
+            await _telegramService.SendMessageWithKeyboardAsync(
+                TelegramConfig,
+                $"❌ Gagal menjalankan aksi '{action}': {System.Net.WebUtility.HtmlEncode(ex.Message)}",
+                GetMainTelegramKeyboard());
+        }
+    }
+
+    private async Task SendScheduledAiTasksListAsync()
+    {
+        var pending = ScheduledAiTasks.Where(t => !t.Executed).OrderBy(t => t.ScheduledAt).ToList();
+        if (pending.Count == 0)
+        {
+            await _telegramService.SendMessageWithKeyboardAsync(
+                TelegramConfig,
+                "📋 Tidak ada tugas AI custom yang sedang terjadwal.",
+                GetMainTelegramKeyboard());
+            return;
+        }
+
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine("📋 <b>[DAFTAR TUGAS AI TERJADWAL]</b>");
+        foreach (var t in pending)
+        {
+            sb.AppendLine($"• <code>{t.Id}</code> — <b>{t.ScheduledAt:dd/MM/yyyy HH:mm}</b> | {System.Net.WebUtility.HtmlEncode(t.Plan.Summary)}");
+        }
+        sb.AppendLine("\n<i>Ketik <code>/bataltugas ID</code> atau <code>/bataltugas ALL</code> untuk membatalkan.</i>");
+
+        await _telegramService.SendMessageWithKeyboardAsync(TelegramConfig, sb.ToString().TrimEnd(), GetMainTelegramKeyboard());
+    }
+
+    private async Task CancelScheduledAiTaskAsync(string idOrAll)
+    {
+        if (string.Equals(idOrAll, "ALL", StringComparison.OrdinalIgnoreCase))
+        {
+            var count = ScheduledAiTasks.Count(t => !t.Executed);
+            ScheduledAiTasks.Clear();
+            SaveScheduledAiTasks();
+            await _telegramService.SendMessageWithKeyboardAsync(
+                TelegramConfig,
+                $"🗑️ {count} tugas AI terjadwal berhasil dibatalkan.",
+                GetMainTelegramKeyboard());
+            return;
+        }
+
+        var target = ScheduledAiTasks.FirstOrDefault(t => string.Equals(t.Id, idOrAll, StringComparison.OrdinalIgnoreCase));
+        if (target == null)
+        {
+            await _telegramService.SendMessageWithKeyboardAsync(
+                TelegramConfig,
+                $"⚠️ Tugas dengan ID <code>{System.Net.WebUtility.HtmlEncode(idOrAll)}</code> tidak ditemukan.",
+                GetMainTelegramKeyboard());
+            return;
+        }
+
+        ScheduledAiTasks.Remove(target);
+        SaveScheduledAiTasks();
+        await _telegramService.SendMessageWithKeyboardAsync(
+            TelegramConfig,
+            $"🗑️ Tugas <code>{target.Id}</code> ({System.Net.WebUtility.HtmlEncode(target.Plan.Summary)}) dibatalkan.",
+            GetMainTelegramKeyboard());
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+
+    private static void SetWindowsMasterVolume(int percent)
+    {
+        try
+        {
+            const byte VK_VOLUME_DOWN = 0xAE;
+            const byte VK_VOLUME_UP = 0xAF;
+            const uint KEYEVENTF_KEYUP = 0x0002;
+
+            // Turunkan ke 0 dulu (50 langkah x 2% = 100%)
+            for (int i = 0; i < 50; i++)
+            {
+                keybd_event(VK_VOLUME_DOWN, 0, 0, UIntPtr.Zero);
+                keybd_event(VK_VOLUME_DOWN, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+            }
+
+            // Naikkan ke target percent (tiap 1 langkah = 2%)
+            int stepsUp = Math.Clamp(percent, 0, 100) / 2;
+            for (int i = 0; i < stepsUp; i++)
+            {
+                keybd_event(VK_VOLUME_UP, 0, 0, UIntPtr.Zero);
+                keybd_event(VK_VOLUME_UP, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+            }
+        }
+        catch { }
+    }
+
+    private async Task ExecuteSearchFilesActionAsync(string rawQuery, string? folderHint, string sourcePrompt, bool sendScreenshot)
+    {
+        var query = (rawQuery ?? string.Empty).Trim().Trim('"', '\'', '*');
+        var downloadsDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+        var docsDir = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+        var desktopDir = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
+
+        var searchDirs = new List<string>();
+        var hint = (folderHint ?? string.Empty).Trim().ToLowerInvariant();
+        if (hint.Contains("download")) searchDirs.Add(downloadsDir);
+        else if (hint.Contains("doc") || hint.Contains("dokumen")) searchDirs.Add(docsDir);
+        else if (hint.Contains("desktop")) searchDirs.Add(desktopDir);
+        else
+        {
+            searchDirs.Add(downloadsDir);
+            searchDirs.Add(docsDir);
+            searchDirs.Add(desktopDir);
+        }
+
+        searchDirs = searchDirs.Where(Directory.Exists).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+        // Jika user juga meminta "buka folder", buka folder utamanya di Windows Explorer
+        if (sourcePrompt.Contains("buka folder", StringComparison.OrdinalIgnoreCase) && searchDirs.Count > 0)
+        {
+            try
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = searchDirs[0],
+                    UseShellExecute = true
+                });
+            }
+            catch { }
+        }
+
+        var tokens = query.Split(new[] { ' ', ',', ';' }, StringSplitOptions.RemoveEmptyEntries)
+            .Select(t => t.Trim().ToLowerInvariant())
+            .Where(t => t is not ("file" or "di" or "folder" or "download" or "downloads" or "dokumen" or "documents" or "desktop"))
+            .ToList();
+
+        string? extFilter = null;
+        var nameTokens = new List<string>();
+        foreach (var tok in tokens)
+        {
+            var cleanExt = tok.TrimStart('.');
+            if (cleanExt is "ppt" or "pptx" or "pdf" or "xls" or "xlsx" or "doc" or "docx" or "txt" or "csv" or "zip" or "jpg" or "jpeg" or "png")
+            {
+                extFilter = cleanExt;
+            }
+            else if (!string.IsNullOrWhiteSpace(tok))
+            {
+                nameTokens.Add(tok);
+            }
+        }
+
+        var found = new List<FileInfo>();
+        foreach (var dir in searchDirs)
+        {
+            try
+            {
+                foreach (var f in Directory.EnumerateFiles(dir, "*.*", SearchOption.TopDirectoryOnly))
+                {
+                    var fi = new FileInfo(f);
+                    var ext = fi.Extension.TrimStart('.').ToLowerInvariant();
+                    if (extFilter != null && ext != extFilter) continue;
+                    var lowerName = fi.Name.ToLowerInvariant();
+                    if (nameTokens.All(nt => lowerName.Contains(nt)))
+                    {
+                        found.Add(fi);
+                    }
+                }
+            }
+            catch { }
+        }
+
+        var ordered = found.OrderByDescending(f => f.LastWriteTime).ToList();
+        var folderLabel = string.Join(", ", searchDirs.Select(Path.GetFileName));
+
+        if (ordered.Count == 0)
+        {
+            await _telegramService.SendMessageWithKeyboardAsync(
+                TelegramConfig,
+                $"🔍 Tidak ditemukan file yang cocok dengan <code>{System.Net.WebUtility.HtmlEncode(string.IsNullOrWhiteSpace(query) ? "*" : query)}</code> di folder <b>{System.Net.WebUtility.HtmlEncode(folderLabel)}</b>.",
+                GetMainTelegramKeyboard());
+            return;
+        }
+
+        var topShow = ordered.Take(15).ToList();
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine($"🔍 <b>Ditemukan {ordered.Count} file</b> di <i>{System.Net.WebUtility.HtmlEncode(folderLabel)}</i> (menampilkan {topShow.Count} terbaru):\n");
+        for (int i = 0; i < topShow.Count; i++)
+        {
+            var f = topShow[i];
+            sb.AppendLine($"<b>{i + 1}.</b> <code>{System.Net.WebUtility.HtmlEncode(f.Name)}</code> <i>({MyInvoiceBackupService.FormatSize(f.Length)}, {f.LastWriteTime:dd/MM/yy})</i>");
+        }
+        sb.AppendLine("\n<i>Klik tombol di bawah atau balas angka (1-" + Math.Min(5, topShow.Count) + ") untuk langsung membuka file!</i>");
+
+        // Simpan 5 file teratas agar bisa langsung dibuka dengan 1 klik tombol
+        var quickOpen = topShow.Take(5).ToList();
+        _pendingFileConfirmations = quickOpen.Select(x => x.FullName).ToList();
+        _pendingFileSendScreenshot = sendScreenshot;
+
+        var kbRows = new List<string[]>();
+        for (int i = 0; i < quickOpen.Count; i++)
+        {
+            var shortName = quickOpen[i].Name.Length > 34 ? quickOpen[i].Name[..34] + "..." : quickOpen[i].Name;
+            kbRows.Add(new[] { $"📂 {i + 1}. {shortName}" });
+        }
+        kbRows.Add(new[] { "⬅️ Kembali ke Menu Utama" });
+
+        await _telegramService.SendMessageWithKeyboardAsync(TelegramConfig, sb.ToString().TrimEnd(), kbRows.ToArray());
+    }
+
+    private async Task ExecuteOpenFileActionAsync(string rawQuery, bool sendScreenshot)
+    {
+        var query = (rawQuery ?? string.Empty).Trim().Trim('"', '\'');
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            await _telegramService.SendMessageWithKeyboardAsync(TelegramConfig, "⚠️ Nama file yang ingin dibuka belum disebutkan.", GetMainTelegramKeyboard());
+            return;
+        }
+
+        // Jika user langsung memberi path lengkap yang valid -> buka langsung tanpa konfirmasi
+        if (File.Exists(query))
+        {
+            await OpenLocalFileAndNotifyAsync(query, sendScreenshot);
+            return;
+        }
+
+        var searchDirs = new[]
+        {
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads"),
+            Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+            Environment.GetFolderPath(Environment.SpecialFolder.Desktop)
+        }.Where(Directory.Exists).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+        var allFiles = new List<FileInfo>();
+        foreach (var dir in searchDirs)
+        {
+            try
+            {
+                foreach (var f in Directory.EnumerateFiles(dir, "*.*", SearchOption.TopDirectoryOnly))
+                {
+                    allFiles.Add(new FileInfo(f));
+                }
+            }
+            catch { }
+        }
+
+        // 1. Cek Exact Match (nama file lengkap persis, misal "AdMedika_Sosialisasi_AirNav_Surabaya.pptx") -> langsung buka TANPA konfirmasi!
+        var exactMatch = allFiles
+            .Where(f => string.Equals(f.Name, query, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(f => f.LastWriteTime)
+            .FirstOrDefault();
+
+        if (exactMatch != null)
+        {
+            await OpenLocalFileAndNotifyAsync(exactMatch.FullName, sendScreenshot);
+            return;
+        }
+
+        // 2. Pencarian kata kunci (fuzzy): pisahkan ekstensi (ppt/pptx/pdf/xlsx/docx) & kata kunci nama
+        var tokens = query.Split(new[] { ' ', ',', ';' }, StringSplitOptions.RemoveEmptyEntries)
+            .Select(t => t.Trim().ToLowerInvariant())
+            .Where(t => t is not ("buka" or "file" or "dokumen" or "di" or "folder" or "download" or "downloads"))
+            .ToList();
+
+        string? extFilter = null;
+        var nameTokens = new List<string>();
+        foreach (var tok in tokens)
+        {
+            var cleanExt = tok.TrimStart('.');
+            if (cleanExt is "ppt" or "pptx" or "pdf" or "xls" or "xlsx" or "doc" or "docx" or "txt" or "jpg" or "png")
+            {
+                extFilter = cleanExt;
+            }
+            else
+            {
+                nameTokens.Add(tok);
+            }
+        }
+
+        var matches = allFiles.Where(f =>
+        {
+            var ext = f.Extension.TrimStart('.').ToLowerInvariant();
+            if (extFilter != null)
+            {
+                if (extFilter == "ppt" && ext is not ("ppt" or "pptx")) return false;
+                if (extFilter == "doc" && ext is not ("doc" or "docx")) return false;
+                if (extFilter == "xls" && ext is not ("xls" or "xlsx")) return false;
+                if (extFilter is not ("ppt" or "doc" or "xls") && ext != extFilter) return false;
+            }
+            var lowerName = f.Name.ToLowerInvariant();
+            return nameTokens.All(nt => lowerName.Contains(nt));
+        })
+        .OrderByDescending(f => f.LastWriteTime)
+        .Take(5)
+        .ToList();
+
+        if (matches.Count == 0)
+        {
+            await _telegramService.SendMessageWithKeyboardAsync(
+                TelegramConfig,
+                $"❌ Tidak ditemukan file yang cocok dengan <code>{System.Net.WebUtility.HtmlEncode(query)}</code> di folder Downloads / Documents / Desktop.",
+                GetMainTelegramKeyboard());
+            return;
+        }
+
+        // Simpan kandidat untuk konfirmasi user di Telegram
+        _pendingFileConfirmations = matches.Select(m => m.FullName).ToList();
+        _pendingFileSendScreenshot = sendScreenshot;
+
+        if (matches.Count == 1)
+        {
+            var f = matches[0];
+            var folderName = Path.GetFileName(f.DirectoryName ?? "");
+            var kb = new[]
+            {
+                new[] { "✅ Ya, Buka File Ini", "❌ Batal" }
+            };
+            await _telegramService.SendMessageWithKeyboardAsync(
+                TelegramConfig,
+                $"❓ <b>Apakah benar file ini yang ingin Anda buka?</b>\n\n" +
+                $"📄 <code>{System.Net.WebUtility.HtmlEncode(f.Name)}</code>\n" +
+                $"📁 Folder: <i>{System.Net.WebUtility.HtmlEncode(folderName)}</i>\n\n" +
+                $"<i>Klik tombol di bawah atau balas <b>ok</b> untuk membuka.</i>",
+                kb);
+        }
+        else
+        {
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine($"❓ <b>Ditemukan {matches.Count} file yang cocok. Pilih file yang ingin dibuka:</b>\n");
+            var kbRows = new List<string[]>();
+            for (int i = 0; i < matches.Count; i++)
+            {
+                var f = matches[i];
+                var shortLabel = f.Name.Length > 34 ? f.Name[..34] + "..." : f.Name;
+                sb.AppendLine($"<b>{i + 1}.</b> <code>{System.Net.WebUtility.HtmlEncode(f.Name)}</code>");
+                kbRows.Add(new[] { $"📂 {i + 1}. {shortLabel}" });
+            }
+            sb.AppendLine("\n<i>Klik salah satu tombol di bawah, balas angka (1-" + matches.Count + "), atau klik Batal.</i>");
+            kbRows.Add(new[] { "❌ Batal" });
+
+            await _telegramService.SendMessageWithKeyboardAsync(TelegramConfig, sb.ToString().TrimEnd(), kbRows.ToArray());
+        }
+    }
+
+    private async Task OpenLocalFileAndNotifyAsync(string fullPath, bool sendScreenshot)
+    {
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = fullPath,
+                UseShellExecute = true
+            });
+
+            var fileName = Path.GetFileName(fullPath);
+            ExecutionHistory.Insert(0, new ExecutionHistoryItem
+            {
+                Timestamp = DateTime.Now,
+                Step = "AI Agent (Buka File)",
+                FileName = fileName,
+                RecordCount = 1,
+                Status = BotStatus.Success,
+                Message = $"Membuka file: {fullPath}"
+            });
+
+            var msg = $"✅ File dibuka di PC <code>{System.Net.WebUtility.HtmlEncode(Environment.MachineName)}</code>:\n📄 <code>{System.Net.WebUtility.HtmlEncode(fileName)}</code>";
+
+            if (sendScreenshot)
+            {
+                await Task.Delay(2500);
+                var png = CaptureDesktopScreenshotPng();
+                if (png != null && png.Length > 0)
+                {
+                    await _telegramService.SendPhotoAsync(TelegramConfig, png, "open_file.png", msg, GetMainTelegramKeyboard());
+                    return;
+                }
+            }
+
+            await _telegramService.SendMessageWithKeyboardAsync(TelegramConfig, msg, GetMainTelegramKeyboard());
+        }
+        catch (Exception ex)
+        {
+            await _telegramService.SendMessageWithKeyboardAsync(
+                TelegramConfig,
+                $"❌ Gagal membuka file <code>{System.Net.WebUtility.HtmlEncode(Path.GetFileName(fullPath))}</code>: {System.Net.WebUtility.HtmlEncode(ex.Message)}",
+                GetMainTelegramKeyboard());
+        }
+    }
+
+    private static async Task<bool> IsTargetPcOnlineAsync(string targetLabel, string targetMac)
+    {
+        try
+        {
+            using var ping = new System.Net.NetworkInformation.Ping();
+
+            // 1. Coba ping langsung berdasarkan nama komputer (jika nama sesuai hostname di LAN)
+            if (!string.IsNullOrWhiteSpace(targetLabel) &&
+                !string.Equals(targetLabel, "Default", StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(targetLabel, "MAC Langsung", StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    var reply = await ping.SendPingAsync(targetLabel.Trim(), 800);
+                    if (reply.Status == System.Net.NetworkInformation.IPStatus.Success) return true;
+                }
+                catch { }
+            }
+
+            // 2. Cari IP berdasarkan MAC Address di tabel ARP Windows (`arp -a`) lalu ping IP-nya
+            var normMac = (targetMac ?? string.Empty).Replace(":", "-").Trim().ToLowerInvariant();
+            if (!string.IsNullOrWhiteSpace(normMac))
+            {
+                using var proc = new System.Diagnostics.Process
+                {
+                    StartInfo = new System.Diagnostics.ProcessStartInfo
+                    {
+                        FileName = "arp",
+                        Arguments = "-a",
+                        RedirectStandardOutput = true,
+                        UseShellExecute = false,
+                        CreateNoWindow = true
+                    }
+                };
+                proc.Start();
+                var arpOut = await proc.StandardOutput.ReadToEndAsync();
+                await proc.WaitForExitAsync();
+
+                foreach (var line in arpOut.Split('\n'))
+                {
+                    if (line.ToLowerInvariant().Contains(normMac))
+                    {
+                        var tokens = line.Split(new[] { ' ', '\t', '\r' }, StringSplitOptions.RemoveEmptyEntries);
+                        if (tokens.Length > 0 && System.Net.IPAddress.TryParse(tokens[0], out _))
+                        {
+                            var reply = await ping.SendPingAsync(tokens[0], 800);
+                            if (reply.Status == System.Net.NetworkInformation.IPStatus.Success) return true;
+                        }
+                    }
+                }
+            }
+        }
+        catch { }
+
+        return false;
+    }
+
+    private static void ApplyWindowsStartupSetting(bool enable)
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
+                @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run", writable: true);
+            if (key == null) return;
+
+            const string appName = "DarbotDarsonoRobot";
+            if (enable)
+            {
+                var exePath = Environment.ProcessPath;
+                if (!string.IsNullOrWhiteSpace(exePath))
+                {
+                    key.SetValue(appName, $"\"{exePath}\" --tray");
+                }
+            }
+            else
+            {
+                key.DeleteValue(appName, throwOnMissingValue: false);
+            }
+        }
+        catch { }
+    }
+
+    private static bool IsDangerousPowerShell(string script)
+    {
+        var lower = script.ToLowerInvariant();
+        string[] blocked =
+        {
+            "format-volume", "clear-disk", "remove-partition", "reg delete",
+            "rm -rf", "rd /s", "rmdir /s", "del /s", "del /f",
+            "remove-item -recurse", "remove-item -force", "-recurse -force",
+            "cipher /w", "bcdedit", "diskpart"
+        };
+        return blocked.Any(b => lower.Contains(b));
+    }
+
+    private async Task ExecuteLocalDbQueryAsync(string? dbName, string? sqlQuery, string summary)
+    {
+        var mysqlExe = string.IsNullOrWhiteSpace(AiConfig.MysqlExePath)
+            ? @"C:\xampp\mysql\bin\mysql.exe"
+            : AiConfig.MysqlExePath.Trim();
+
+        if (!File.Exists(mysqlExe))
+        {
+            await _telegramService.SendMessageWithKeyboardAsync(
+                TelegramConfig,
+                $"❌ <code>mysql.exe</code> tidak ditemukan di <code>{System.Net.WebUtility.HtmlEncode(mysqlExe)}</code>. Periksa path di Konfigurasi Sistem.",
+                GetMainTelegramKeyboard());
+            return;
+        }
+
+        var targetDb = !string.IsNullOrWhiteSpace(dbName) ? dbName.Trim() : AiConfig.LocalDbDefaultName?.Trim();
+        var sql = (sqlQuery ?? string.Empty).Trim().TrimEnd(';');
+
+        if (string.IsNullOrWhiteSpace(sql))
+        {
+            await _telegramService.SendMessageWithKeyboardAsync(TelegramConfig, "⚠️ Query SQL kosong.", GetMainTelegramKeyboard());
+            return;
+        }
+
+        // Pengaman ketat: izinkan SELECT/SHOW/DESCRIBE/EXPLAIN langsung, atau UPDATE (dengan wajib WHERE & konfirmasi Telegram)
+        var upperSql = sql.ToUpperInvariant();
+        bool isReadOnly = upperSql.StartsWith("SELECT ") || upperSql.StartsWith("SHOW ") ||
+                          upperSql.StartsWith("DESCRIBE ") || upperSql.StartsWith("DESC ") ||
+                          upperSql.StartsWith("EXPLAIN ");
+        bool isSafeUpdate = upperSql.StartsWith("UPDATE ") && upperSql.Contains(" WHERE ");
+        string[] forbidden = { ";", "INSERT ", "DELETE ", "DROP ", "ALTER ", "TRUNCATE ", "CREATE ", "REPLACE ", "GRANT " };
+
+        if ((!isReadOnly && !isSafeUpdate) || forbidden.Any(f => upperSql.Contains(f)))
+        {
+            var reason = upperSql.StartsWith("UPDATE ") && !upperSql.Contains(" WHERE ")
+                ? "Query <code>UPDATE</code> wajib memiliki klausa <code>WHERE</code> agar tidak mengubah seluruh tabel!"
+                : "Hanya query <code>SELECT</code> / <code>SHOW</code> / <code>DESCRIBE</code> atau <code>UPDATE ... WHERE ...</code> yang diizinkan.";
+            await _telegramService.SendMessageWithKeyboardAsync(
+                TelegramConfig,
+                $"🛡️ <b>[DIBLOKIR PENGAMAN DARBOT]</b>\n{reason}",
+                GetMainTelegramKeyboard());
+            return;
+        }
+
+        if (isSafeUpdate)
+        {
+            _pendingSqlDbName = targetDb;
+            _pendingSqlUpdateQuery = sql;
+            var kb = new[]
+            {
+                new[] { "✅ Ya, Jalankan UPDATE", "❌ Batal" }
+            };
+            await _telegramService.SendMessageWithKeyboardAsync(
+                TelegramConfig,
+                $"⚠️ <b>[KONFIRMASI UPDATE DATABASE LOKAL]</b>\n" +
+                $"• Database: <code>{System.Net.WebUtility.HtmlEncode(targetDb ?? "-")}</code>\n" +
+                $"• Query SQL:\n<pre>{System.Net.WebUtility.HtmlEncode(sql)}</pre>\n\n" +
+                $"<i>Klik tombol di bawah atau balas <b>ok</b> untuk menjalankan UPDATE.</i>",
+                kb);
+            return;
+        }
+
+        await RunValidatedLocalDbSqlAsync(targetDb, sql, isWrite: false);
+    }
+
+    private async Task RunValidatedLocalDbSqlAsync(string? targetDb, string sql, bool isWrite)
+    {
+        var mysqlExe = string.IsNullOrWhiteSpace(AiConfig.MysqlExePath)
+            ? @"C:\xampp\mysql\bin\mysql.exe"
+            : AiConfig.MysqlExePath.Trim();
+
+        try
+        {
+            var argsList = new List<string>
+            {
+                $"--host={(string.IsNullOrWhiteSpace(AiConfig.LocalDbHost) ? "127.0.0.1" : AiConfig.LocalDbHost.Trim())}",
+                $"--port={(string.IsNullOrWhiteSpace(AiConfig.LocalDbPort) ? "3306" : AiConfig.LocalDbPort.Trim())}",
+                $"--user={(string.IsNullOrWhiteSpace(AiConfig.LocalDbUser) ? "root" : AiConfig.LocalDbUser.Trim())}",
+                "--table",
+                "--default-character-set=utf8mb4"
+            };
+            if (!string.IsNullOrEmpty(AiConfig.LocalDbPassword))
+            {
+                argsList.Add($"--password={AiConfig.LocalDbPassword}");
+            }
+            if (!string.IsNullOrWhiteSpace(targetDb))
+            {
+                argsList.Add(targetDb);
+            }
+            argsList.Add("-e");
+            argsList.Add(sql);
+
+            using var proc = new System.Diagnostics.Process
+            {
+                StartInfo = new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = mysqlExe,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                }
+            };
+            foreach (var a in argsList) proc.StartInfo.ArgumentList.Add(a);
+
+            proc.Start();
+            var stdoutTask = proc.StandardOutput.ReadToEndAsync();
+            var stderrTask = proc.StandardError.ReadToEndAsync();
+
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            await proc.WaitForExitAsync(cts.Token);
+
+            var stdout = (await stdoutTask).Trim();
+            var stderr = (await stderrTask).Trim();
+
+            if (proc.ExitCode != 0)
+            {
+                await _telegramService.SendMessageWithKeyboardAsync(
+                    TelegramConfig,
+                    $"❌ <b>[QUERY DB GAGAL]</b>\nDB: <code>{System.Net.WebUtility.HtmlEncode(targetDb ?? "-")}</code>\nError: <code>{System.Net.WebUtility.HtmlEncode(stderr)}</code>",
+                    GetMainTelegramKeyboard());
+                return;
+            }
+
+            var title = isWrite ? "✅ <b>[UPDATE DATABASE BERHASIL]</b>" : "🗄️ <b>[HASIL CEK DATABASE]</b>";
+            var safeOut = isWrite
+                ? (string.IsNullOrWhiteSpace(stdout) ? "Query UPDATE berhasil dijalankan." : stdout)
+                : (string.IsNullOrWhiteSpace(stdout) ? "(0 baris ditemukan)" : (stdout.Length > 2800 ? stdout[..2800] + "\n..." : stdout));
+            await _telegramService.SendMessageWithKeyboardAsync(
+                TelegramConfig,
+                $"{title} ({System.Net.WebUtility.HtmlEncode(targetDb ?? "-")})\n<pre>{System.Net.WebUtility.HtmlEncode(safeOut)}</pre>",
+                GetMainTelegramKeyboard());
+        }
+        catch (Exception ex)
+        {
+            await _telegramService.SendMessageWithKeyboardAsync(
+                TelegramConfig,
+                $"❌ Error query database lokal: {System.Net.WebUtility.HtmlEncode(ex.Message)}",
+                GetMainTelegramKeyboard());
+        }
+    }
+
+    private static async Task<(bool Success, string Output)> RunSafePowerShellAsync(string script)
+    {
+        try
+        {
+            var wrappedScript = "$ProgressPreference = 'SilentlyContinue'; [Console]::OutputEncoding = [System.Text.Encoding]::UTF8;\n" + script;
+            var encoded = Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(wrappedScript));
+
+            var stdoutSb = new System.Text.StringBuilder();
+            var stderrSb = new System.Text.StringBuilder();
+
+            using var proc = new System.Diagnostics.Process
+            {
+                StartInfo = new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = "powershell.exe",
+                    Arguments = $"-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {encoded}",
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                }
+            };
+
+            proc.OutputDataReceived += (_, e) => { if (e.Data != null && stdoutSb.Length < 8000) stdoutSb.AppendLine(e.Data); };
+            proc.ErrorDataReceived += (_, e) => { if (e.Data != null && stderrSb.Length < 4000) stderrSb.AppendLine(e.Data); };
+
+            proc.Start();
+            proc.BeginOutputReadLine();
+            proc.BeginErrorReadLine();
+
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+            bool timedOut = false;
+            try
+            {
+                await proc.WaitForExitAsync(cts.Token);
+                // Beri jeda singkat agar buffer terakhir selesai dibaca (tanpa menunggu child GUI process seperti Explorer/PowerPoint!)
+                await Task.Delay(300);
+            }
+            catch (OperationCanceledException)
+            {
+                timedOut = true;
+                try { if (!proc.HasExited) proc.Kill(entireProcessTree: false); } catch { }
+            }
+
+            var stdout = stdoutSb.ToString().Trim();
+            var stderr = stderrSb.ToString().Trim();
+            if (stderr.StartsWith("#< CLIXML", StringComparison.OrdinalIgnoreCase))
+            {
+                stderr = string.Empty;
+            }
+
+            if (timedOut && string.IsNullOrWhiteSpace(stdout))
+            {
+                return (true, "Perintah dijalankan di latar belakang (batas tunggu 25 detik).");
+            }
+
+            var combined = string.IsNullOrWhiteSpace(stderr) ? stdout : (string.IsNullOrWhiteSpace(stdout) ? stderr : $"{stdout}\n{stderr}");
+            return (timedOut || proc.ExitCode == 0, combined);
+        }
+        catch (Exception ex)
+        {
+            return (false, ex.Message);
+        }
+    }
+
+    [System.Runtime.InteropServices.DllImport("avicap32.dll", EntryPoint = "capCreateCaptureWindowA")]
+    private static extern IntPtr capCreateCaptureWindowA(string lpszWindowName, int dwStyle, int x, int y, int nWidth, int nHeight, IntPtr hwndParent, int nID);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SendMessageA")]
+    private static extern IntPtr SendMessageWin32(IntPtr hWnd, int wMsg, IntPtr wParam, IntPtr lParam);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SendMessageA")]
+    private static extern IntPtr SendMessageWin32Str(IntPtr hWnd, int wMsg, IntPtr wParam, string lParam);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool DestroyWindow(IntPtr hWnd);
+
+    private static void ShowTransparentCameraNotice()
+    {
+        try
+        {
+            System.Windows.Application.Current?.Dispatcher.Invoke(() =>
+            {
+                using var notify = new System.Windows.Forms.NotifyIcon
+                {
+                    Icon = System.Drawing.SystemIcons.Information,
+                    Visible = true,
+                    BalloonTipTitle = "Darbot — Akses Webcam",
+                    BalloonTipText = "Darbot sedang mengambil 1 foto dari webcam atas perintah Telegram."
+                };
+                notify.ShowBalloonTip(3000);
+            });
+        }
+        catch { }
+    }
+
+    private static (bool Success, byte[]? PngBytes, string Error) CaptureWebcamPhotoPng()
+    {
+        const int WM_CAP_DRIVER_CONNECT = 0x40A;
+        const int WM_CAP_DRIVER_DISCONNECT = 0x40B;
+        const int WM_CAP_FILE_SAVEDIB = 0x419;
+        const int WM_CAP_GRAB_FRAME = 0x43C;
+
+        IntPtr hWnd = IntPtr.Zero;
+        var tempBmp = Path.Combine(Path.GetTempPath(), $"darbot_cam_{Guid.NewGuid():N}.bmp");
+        try
+        {
+            hWnd = capCreateCaptureWindowA("DarbotCam", 0, 0, 0, 640, 480, IntPtr.Zero, 0);
+            if (hWnd == IntPtr.Zero)
+            {
+                return (false, null, "Tidak dapat menginisialisasi jendela kamera Windows.");
+            }
+
+            var connected = SendMessageWin32(hWnd, WM_CAP_DRIVER_CONNECT, IntPtr.Zero, IntPtr.Zero);
+            if (connected == IntPtr.Zero)
+            {
+                return (false, null, "Webcam tidak terdeteksi atau sedang dipakai oleh aplikasi lain.");
+            }
+
+            // Tunggu kamera menyala & menyesuaikan cahaya (auto-exposure)
+            Thread.Sleep(1200);
+            SendMessageWin32(hWnd, WM_CAP_GRAB_FRAME, IntPtr.Zero, IntPtr.Zero);
+            SendMessageWin32Str(hWnd, WM_CAP_FILE_SAVEDIB, IntPtr.Zero, tempBmp);
+            SendMessageWin32(hWnd, WM_CAP_DRIVER_DISCONNECT, IntPtr.Zero, IntPtr.Zero);
+
+            if (!File.Exists(tempBmp))
+            {
+                return (false, null, "Gagal menyimpan frame gambar dari webcam.");
+            }
+
+            using var bmp = new System.Drawing.Bitmap(tempBmp);
+            using var ms = new MemoryStream();
+            bmp.Save(ms, System.Drawing.Imaging.ImageFormat.Png);
+            return (true, ms.ToArray(), string.Empty);
+        }
+        catch (Exception ex)
+        {
+            return (false, null, ex.Message);
+        }
+        finally
+        {
+            if (hWnd != IntPtr.Zero)
+            {
+                try { DestroyWindow(hWnd); } catch { }
+            }
+            try { if (File.Exists(tempBmp)) File.Delete(tempBmp); } catch { }
+        }
+    }
+
+    private static byte[]? CaptureDesktopScreenshotPng()
+    {
+        try
+        {
+            var screen = System.Windows.Forms.Screen.PrimaryScreen;
+            if (screen == null) return null;
+            var bounds = screen.Bounds;
+            using var bmp = new System.Drawing.Bitmap(bounds.Width, bounds.Height);
+            using var g = System.Drawing.Graphics.FromImage(bmp);
+            g.CopyFromScreen(bounds.Location, System.Drawing.Point.Empty, bounds.Size);
+            using var ms = new MemoryStream();
+            bmp.Save(ms, System.Drawing.Imaging.ImageFormat.Png);
+            return ms.ToArray();
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private string BuildSystemHealthHtml()
+    {
+        var uptime = TimeSpan.FromMilliseconds(Environment.TickCount64);
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine("🖥️ <b>[KESEHATAN PC DARBOT]</b>");
+        sb.AppendLine($"• Nama PC: <code>{System.Net.WebUtility.HtmlEncode(Environment.MachineName)}</code>");
+        sb.AppendLine($"• Mode: <b>{(AiConfig.IsPersonalMode ? "💻 Personal Use" : "🖥️ Server Kantor")}</b>");
+        sb.AppendLine($"• Uptime: <b>{(int)uptime.TotalDays} hari {uptime.Hours} jam {uptime.Minutes} mnt</b>");
+        if (AiConfig.IsServerMode)
+        {
+            sb.AppendLine($"• SAP GUI: {(_watchdogService.IsSapRunning() ? "✅ Aktif" : "⚠️ Tertutup")}");
+        }
+
+        sb.AppendLine("\n<b>Penyimpanan Harddisk:</b>");
+        foreach (var drive in DriveInfo.GetDrives().Where(d => d.IsReady && d.DriveType == DriveType.Fixed))
+        {
+            double freeGb = drive.AvailableFreeSpace / (1024.0 * 1024 * 1024);
+            double totalGb = drive.TotalSize / (1024.0 * 1024 * 1024);
+            string warn = freeGb < 5 ? " ⚠️" : "";
+            sb.AppendLine($"  • Drive <code>{drive.Name}</code>: Sisa <b>{freeGb:0.1} GB</b> / {totalGb:0.1} GB{warn}");
+        }
+
+        var pendingTasks = ScheduledAiTasks.Count(t => !t.Executed);
+        sb.AppendLine($"\n• Tugas AI Terjadwal: <b>{pendingTasks}</b>");
+        return sb.ToString().TrimEnd();
+    }
+
+    private void SaveScheduledAiTasks()
+    {
+        try
+        {
+            var pending = ScheduledAiTasks.Where(t => !t.Executed).ToList();
+            var json = JsonSerializer.Serialize(pending, new JsonSerializerOptions { WriteIndented = true });
+            File.WriteAllText(_aiTasksFilePath, json);
+        }
+        catch { }
+    }
+
+    private void LoadScheduledAiTasks()
+    {
+        try
+        {
+            if (!File.Exists(_aiTasksFilePath)) return;
+            var json = File.ReadAllText(_aiTasksFilePath);
+            var loaded = JsonSerializer.Deserialize<List<ScheduledAiTask>>(json);
+            if (loaded == null) return;
+            ScheduledAiTasks.Clear();
+            foreach (var t in loaded.Where(x => !x.Executed))
+            {
+                ScheduledAiTasks.Add(t);
+            }
+        }
+        catch { }
     }
 
     private void RefreshWatchdogStatus()
@@ -1876,6 +3426,9 @@ public partial class MainViewModel : ObservableObject
                     await _telegramService.FlushQueuedMessagesAsync(TelegramConfig);
                 }
             }
+
+            // Mode Personal Use: lewati seluruh background task Server (Heartbeat Darsana, Auto-Poll MyInvoice, Auto-Close SAP)
+            if (AiConfig.IsPersonalMode) return;
 
             // 2. SAP GUI tidak dipaksa buka 24 jam — otomatis dibuka 1 jam sebelum jadwal di OnSchedulerTick agar hemat RAM
 
@@ -2020,6 +3573,8 @@ public partial class MainViewModel : ObservableObject
                 Stream2Config,
                 TelegramConfig,
                 MyInvoiceConfig,
+                AiConfig,
+                WebProfiles,
                 AdminAuth,
                 WolDevices,
                 IsTestControlsVisible
@@ -2027,6 +3582,7 @@ public partial class MainViewModel : ObservableObject
 
             var json = JsonSerializer.Serialize(configData, new JsonSerializerOptions { WriteIndented = true });
             File.WriteAllText(_configFilePath, json);
+            ApplyWindowsStartupSetting(AiConfig.RunAtWindowsStartup);
             StatusMessage = "Pengaturan berhasil disimpan ke penyimpanan lokal!";
             UpdateNextScheduleTimeDisplay();
         }
@@ -2356,6 +3912,18 @@ public partial class MainViewModel : ObservableObject
     {
         var now = DateTime.Now;
 
+        // 0. Eksekusi Tugas AI Custom yang Dijadwalkan (berjalan di Mode Server maupun Mode Personal Use)
+        var dueTasks = ScheduledAiTasks.Where(t => !t.Executed && t.ScheduledAt <= now).ToList();
+        foreach (var task in dueTasks)
+        {
+            task.Executed = true;
+            SaveScheduledAiTasks();
+            _ = ExecuteAiActionPlanAsync(task.Plan, task.OriginalPrompt);
+        }
+
+        // Jika Mode Personal Use, jangan jalankan jadwal-jadwal server kantor (SAP, Backup MyInvoice, VerbillReport)
+        if (AiConfig.IsPersonalMode) return;
+
         // Jadwal Backup Otomatis Harian MyInvoice (berjalan mandiri via HTTPS, tidak mengganggu SAP)
         if (MyInvoiceConfig.BackupEnabled &&
             !_isRunningBackup &&
@@ -2551,6 +4119,29 @@ public partial class MainViewModel : ObservableObject
                 {
                     var loadedMyInv = JsonSerializer.Deserialize<MyInvoiceConfig>(myInvElem.GetRawText());
                     if (loadedMyInv != null) MyInvoiceConfig = loadedMyInv;
+                }
+
+                if (root.TryGetProperty("AiConfig", out var aiElem))
+                {
+                    var loadedAi = JsonSerializer.Deserialize<AiAgentConfig>(aiElem.GetRawText());
+                    if (loadedAi != null)
+                    {
+                        if (string.Equals(loadedAi.GeminiModel, "gemini-2.5-flash", StringComparison.OrdinalIgnoreCase))
+                        {
+                            loadedAi.GeminiModel = "gemini-3.5-flash-lite";
+                        }
+                        AiConfig = loadedAi;
+                    }
+                }
+
+                if (root.TryGetProperty("WebProfiles", out var profElem))
+                {
+                    var loadedProf = JsonSerializer.Deserialize<List<WebAppProfile>>(profElem.GetRawText());
+                    if (loadedProf != null)
+                    {
+                        WebProfiles.Clear();
+                        foreach (var p in loadedProf) WebProfiles.Add(p);
+                    }
                 }
 
                 if (root.TryGetProperty("AdminAuth", out var authElem))
