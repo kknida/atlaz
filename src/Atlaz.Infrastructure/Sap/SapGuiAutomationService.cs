@@ -1120,12 +1120,18 @@ public class SapGuiAutomationService : ISapAutomationService
     {
         try
         {
-            var popup = sessionType.InvokeMember("FindById", System.Reflection.BindingFlags.InvokeMethod, null, session, new object[] { "wnd[1]" });
-            if (popup != null)
+            for (int i = 0; i < 2; i++)
             {
-                TrySelectRadio(session, sessionType, "wnd[1]/usr/radMULTI_LOGON_OPT2");
-                SendVKey(session, sessionType, 0);
-                Thread.Sleep(1000);
+                var popup = sessionType.InvokeMember("FindById", System.Reflection.BindingFlags.InvokeMethod, null, session, new object[] { "wnd[1]" });
+                if (popup == null) break;
+
+                // Pilih opsi 1: "Continue with this logon and end any other logons in the system."
+                TrySelectRadio(session, sessionType, "wnd[1]/usr/radMULTI_LOGON_OPT1");
+                if (!TryPressButton(session, sessionType, "wnd[1]/tbar[0]/btn[0]"))
+                {
+                    SendVKey(session, sessionType, 0);
+                }
+                Thread.Sleep(1200);
             }
         }
         catch { }
