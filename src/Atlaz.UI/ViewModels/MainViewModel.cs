@@ -165,6 +165,7 @@ public partial class MainViewModel : ObservableObject
     private bool _pendingFileSendScreenshot = false;
     private string? _pendingSqlDbName = null;
     private string? _pendingSqlUpdateQuery = null;
+    private WakeOnLanDevice? _pendingShutdownDevice = null;
     private DateTime _lastTriggerDate = DateTime.MinValue;
     private DateTime _lastPreLaunchSapDate = DateTime.MinValue;
     private DateTime _lastHeartbeatSent = DateTime.MinValue;
@@ -338,6 +339,33 @@ public partial class MainViewModel : ObservableObject
         LoginErrorMessage = string.Empty;
         CurrentView = "Dashboard";
         StatusMessage = "Logout Admin berhasil. Darbot kembali ke Mode Monitoring terkunci (jadwal tetap aktif).";
+    }
+
+    [RelayCommand]
+    private async Task ShutdownWolDevice(WakeOnLanDevice? device)
+    {
+        if (device == null) return;
+        var confirm = System.Windows.MessageBox.Show(
+            $"Apakah Anda yakin ingin mematikan (Shutdown) komputer '{device.Name}' ({device.MacAddress})?",
+            "Darbot - Konfirmasi Matikan PC",
+            System.Windows.MessageBoxButton.YesNo,
+            System.Windows.MessageBoxImage.Warning);
+
+        if (confirm != System.Windows.MessageBoxResult.Yes) return;
+
+        WolStatusMessage = $"⏻ Mengirim perintah matikan ke '{device.Name}'...";
+        var (ok, msg) = await ShutdownTargetPcAsync(device.Name, device.MacAddress);
+        WolStatusMessage = ok ? $"⏻ {msg}" : $"❌ {msg}";
+
+        ExecutionHistory.Insert(0, new ExecutionHistoryItem
+        {
+            Timestamp = DateTime.Now,
+            Step = $"Shutdown PC ({device.Name})",
+            FileName = device.MacAddress,
+            RecordCount = ok ? 1 : 0,
+            Status = ok ? BotStatus.Success : BotStatus.Error,
+            Message = msg
+        });
     }
 
     [RelayCommand]
@@ -1550,13 +1578,9 @@ public partial class MainViewModel : ObservableObject
     private string[][] GetWakeOnLanTelegramKeyboard()
     {
         var rows = new List<string[]>();
-        var pcButtons = WolDevices.Select(d => $"⚡ Nyalakan: {d.Name}").ToList();
-        for (int i = 0; i < pcButtons.Count; i += 2)
+        foreach (var d in WolDevices)
         {
-            if (i + 1 < pcButtons.Count)
-                rows.Add(new[] { pcButtons[i], pcButtons[i + 1] });
-            else
-                rows.Add(new[] { pcButtons[i] });
+            rows.Add(new[] { $"⚡ Nyalakan: {d.Name}", $"⏻ Matikan: {d.Name}" });
         }
         rows.Add(new[] { "⬅️ Kembali ke Menu Utama" });
         return rows.ToArray();
@@ -1566,6 +1590,41 @@ public partial class MainViewModel : ObservableObject
     {
         var trimmed = rawCmd.Trim();
         if (string.IsNullOrWhiteSpace(trimmed)) return;
+
+        // Jika bot sedang menunggu konfirmasi Matikan PC dari user
+        if (_pendingShutdownDevice != null)
+        {
+            var lowerReply = trimmed.ToLowerInvariant();
+            if (lowerReply is "/batal" or "batal" or "tidak" or "no" or "❌ batal" || trimmed == "🔄 Menu Utama")
+            {
+                _pendingShutdownDevice = null;
+                await _telegramService.SendMessageWithKeyboardAsync(TelegramConfig, "❎ Perintah matikan PC dibatalkan.", GetMainTelegramKeyboard());
+                return;
+            }
+
+            if (lowerReply is "ok" or "oke" or "ya" or "yes" or "y" or "✅ ya, matikan pc")
+            {
+                var dev = _pendingShutdownDevice;
+                _pendingShutdownDevice = null;
+                var (ok, msg) = await ShutdownTargetPcAsync(dev.Name, dev.MacAddress);
+                ExecutionHistory.Insert(0, new ExecutionHistoryItem
+                {
+                    Timestamp = DateTime.Now,
+                    Step = $"Telegram Shutdown ({dev.Name})",
+                    FileName = dev.MacAddress,
+                    RecordCount = ok ? 1 : 0,
+                    Status = ok ? BotStatus.Success : BotStatus.Error,
+                    Message = msg
+                });
+                await _telegramService.SendMessageWithKeyboardAsync(
+                    TelegramConfig,
+                    $"{(ok ? "⏻" : "❌")} <b>[MATIKAN PC]</b>\nKomputer: <b>{System.Net.WebUtility.HtmlEncode(dev.Name)}</b>\nHasil: {System.Net.WebUtility.HtmlEncode(msg)}",
+                    GetMainTelegramKeyboard());
+                return;
+            }
+
+            _pendingShutdownDevice = null;
+        }
 
         // Jika bot sedang menunggu konfirmasi eksekusi SQL UPDATE dari user
         if (!string.IsNullOrWhiteSpace(_pendingSqlUpdateQuery))
@@ -1699,6 +1758,11 @@ public partial class MainViewModel : ObservableObject
         {
             var pcName = trimmed.Substring("⚡ Nyalakan:".Length).Trim();
             trimmed = $"/wake {pcName}";
+        }
+        else if (trimmed.StartsWith("⏻ Matikan:", StringComparison.OrdinalIgnoreCase))
+        {
+            var pcName = trimmed.Substring("⏻ Matikan:".Length).Trim();
+            trimmed = $"/matikan {pcName}";
         }
 
         // Jika bukan perintah /slash, teruskan ke AI Custom Agent (bahasa manusia bebas!)
@@ -1844,6 +1908,39 @@ public partial class MainViewModel : ObservableObject
                     }
                 });
             }
+        }
+        else if (cmd is "/matikan" or "/shutdown")
+        {
+            WakeOnLanDevice? targetDev = null;
+            if (parts.Length > 1)
+            {
+                var arg = string.Join(" ", parts.Skip(1)).Trim();
+                targetDev = WolDevices.FirstOrDefault(d => string.Equals(d.Name, arg, StringComparison.OrdinalIgnoreCase));
+            }
+            else if (WolDevices.Count > 0)
+            {
+                targetDev = WolDevices[0];
+            }
+
+            if (targetDev == null)
+            {
+                await _telegramService.SendMessageWithKeyboardAsync(
+                    TelegramConfig,
+                    "❌ Komputer tidak ditemukan di daftar Wake-on-LAN.",
+                    GetMainTelegramKeyboard());
+                return;
+            }
+
+            _pendingShutdownDevice = targetDev;
+            var kb = new[]
+            {
+                new[] { "✅ Ya, Matikan PC", "❌ Batal" }
+            };
+            await _telegramService.SendMessageWithKeyboardAsync(
+                TelegramConfig,
+                $"⚠️ <b>[KONFIRMASI MATIKAN PC]</b>\nApakah Anda yakin ingin mematikan (Shutdown) komputer:\n• Nama: <b>{System.Net.WebUtility.HtmlEncode(targetDev.Name)}</b>\n• MAC: <code>{System.Net.WebUtility.HtmlEncode(targetDev.MacAddress)}</code>\n\n<i>Klik tombol di bawah atau balas <b>ya</b> untuk mematikan.</i>",
+                kb);
+            return;
         }
         else if (cmd is "/listpc" or "/pc" or "/list")
         {
@@ -2912,6 +3009,93 @@ public partial class MainViewModel : ObservableObject
                 TelegramConfig,
                 $"❌ Gagal membuka file <code>{System.Net.WebUtility.HtmlEncode(Path.GetFileName(fullPath))}</code>: {System.Net.WebUtility.HtmlEncode(ex.Message)}",
                 GetMainTelegramKeyboard());
+        }
+    }
+
+    private static async Task<(bool Success, string Message)> ShutdownTargetPcAsync(string targetLabel, string targetMac)
+    {
+        try
+        {
+            // Jika target adalah PC ini sendiri
+            if (!string.IsNullOrWhiteSpace(targetLabel) &&
+                string.Equals(targetLabel.Trim(), Environment.MachineName, StringComparison.OrdinalIgnoreCase))
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = "shutdown",
+                    Arguments = "/s /t 5 /f",
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                });
+                return (true, $"Perintah Shutdown dikirim ke PC lokal '{targetLabel}' (mati dalam 5 detik).");
+            }
+
+            // Cari IP target dari tabel ARP berdasarkan MAC, atau gunakan nama komputer di LAN
+            string? targetHost = null;
+            var normMac = (targetMac ?? string.Empty).Replace(":", "-").Trim().ToLowerInvariant();
+            if (!string.IsNullOrWhiteSpace(normMac))
+            {
+                using var arpProc = new System.Diagnostics.Process
+                {
+                    StartInfo = new System.Diagnostics.ProcessStartInfo
+                    {
+                        FileName = "arp",
+                        Arguments = "-a",
+                        RedirectStandardOutput = true,
+                        UseShellExecute = false,
+                        CreateNoWindow = true
+                    }
+                };
+                arpProc.Start();
+                var arpOut = await arpProc.StandardOutput.ReadToEndAsync();
+                await arpProc.WaitForExitAsync();
+
+                foreach (var line in arpOut.Split('\n'))
+                {
+                    if (line.ToLowerInvariant().Contains(normMac))
+                    {
+                        var tokens = line.Split(new[] { ' ', '\t', '\r' }, StringSplitOptions.RemoveEmptyEntries);
+                        if (tokens.Length > 0 && System.Net.IPAddress.TryParse(tokens[0], out _))
+                        {
+                            targetHost = tokens[0];
+                            break;
+                        }
+                    }
+                }
+            }
+
+            targetHost ??= targetLabel?.Trim();
+            if (string.IsNullOrWhiteSpace(targetHost))
+            {
+                return (false, "IP maupun nama komputer target tidak ditemukan.");
+            }
+
+            using var proc = new System.Diagnostics.Process
+            {
+                StartInfo = new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = "shutdown",
+                    Arguments = $"/s /m \\\\{targetHost} /t 5 /f",
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                }
+            };
+            proc.Start();
+            var err = (await proc.StandardError.ReadToEndAsync()).Trim();
+            await proc.WaitForExitAsync();
+
+            if (proc.ExitCode == 0)
+            {
+                return (true, $"Perintah Shutdown berhasil dikirim ke '{targetLabel}' ({targetHost}). Komputer akan mati dalam 5 detik.");
+            }
+
+            return (false, $"Gagal mematikan '{targetLabel}' ({targetHost}): {(string.IsNullOrWhiteSpace(err) ? $"ExitCode {proc.ExitCode} (pastikan akun Windows sama / Remote Shutdown diizinkan)" : err)}");
+        }
+        catch (Exception ex)
+        {
+            return (false, $"Error shutdown '{targetLabel}': {ex.Message}");
         }
     }
 

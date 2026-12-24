@@ -1241,7 +1241,7 @@
                                     <DataGridTextColumn Header="Nama Komputer" Binding="{Binding Name}" Width="160"/>
                                     <DataGridTextColumn Header="MAC Address" Binding="{Binding MacAddress}" Width="170"/>
                                     <DataGridTextColumn Header="Keterangan" Binding="{Binding Note}" Width="*"/>
-                                    <DataGridTemplateColumn Header="Aksi" Width="200">
+                                    <DataGridTemplateColumn Header="Aksi" Width="280">
                                         <DataGridTemplateColumn.CellTemplate>
                                             <DataTemplate>
                                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -1249,6 +1249,11 @@
                                                             Command="{Binding DataContext.TestWakeWolDeviceCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                             CommandParameter="{Binding}"
                                                             Background="#059669" Foreground="White" FontSize="11.5" FontWeight="SemiBold"
+                                                            Padding="10,4" Margin="0,0,6,0" BorderThickness="0" Cursor="Hand"/>
+                                                    <Button Content="⏻ Matikan"
+                                                            Command="{Binding DataContext.ShutdownWolDeviceCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                            CommandParameter="{Binding}"
+                                                            Background="#D97706" Foreground="White" FontSize="11.5" FontWeight="SemiBold"
                                                             Padding="10,4" Margin="0,0,6,0" BorderThickness="0" Cursor="Hand"/>
                                                     <Button Content="🗑️ Hapus"
                                                             Command="{Binding DataContext.RemoveWolDeviceCommand, RelativeSource={RelativeSource AncestorType=Window}}"
