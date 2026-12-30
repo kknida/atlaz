@@ -4187,7 +4187,11 @@ public partial class MainViewModel : ObservableObject
                 AiConfig.LastPcPowerActionDate = now;
                 SaveSettings();
 
-                bool isShutdown = string.Equals(AiConfig.PcPowerAction?.Trim(), "Shutdown", StringComparison.OrdinalIgnoreCase);
+                // Pengaman mutlak: Server Mode SELALU Restart (tidak pernah Shutdown); Personal Mode mengikuti aksi (default Shutdown)
+                bool isShutdown = AiConfig.IsPersonalMode &&
+                                  !string.Equals(AiConfig.PcPowerAction?.Trim(), "Restart", StringComparison.OrdinalIgnoreCase)
+                                  || (AiConfig.IsPersonalMode && string.Equals(AiConfig.PcPowerAction?.Trim(), "Shutdown", StringComparison.OrdinalIgnoreCase));
+                if (AiConfig.IsServerMode) isShutdown = false;
                 string flag = isShutdown ? "/s" : "/r";
                 string label = isShutdown ? "SHUTDOWN TERJADWAL" : "RESTART TERJADWAL";
 
