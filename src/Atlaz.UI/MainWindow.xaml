@@ -93,7 +93,7 @@
                 <Border DockPanel.Dock="Bottom" Background="#0F172A" Padding="16,14">
                     <StackPanel>
                         <TextBlock Text="Mode Sistem:" FontSize="11" Foreground="#94A3B8"/>
-                        <TextBlock Text="Tahap 2 (Otomasi SAP Aktif)" FontSize="12" FontWeight="SemiBold" Foreground="#38BDF8"/>
+                        <TextBlock Text="{Binding AiConfig.DeviceModeDisplay}" FontSize="12" FontWeight="SemiBold" Foreground="#38BDF8"/>
                     </StackPanel>
                 </Border>
 
@@ -506,6 +506,47 @@
                                 <Button Content="🔍  Cek VerbillReport (Approved) Sekarang"
                                         Command="{Binding RunCheckVerbillReportCommand}"
                                         Background="#1D4ED8" Foreground="#FFFFFF"
+                                        FontWeight="Bold" FontSize="12.5"
+                                        Padding="14,9" BorderThickness="0" Cursor="Hand"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Jadwal 4: Restart / Matikan PC Otomatis Berkala -->
+                    <Border Style="{StaticResource CardPanel}" Margin="0,16,0,0" BorderBrush="#FDE68A" BorderThickness="1.5">
+                        <StackPanel>
+                            <TextBlock Text="🔄 Jadwal Restart / Matikan PC Otomatis Berkala" FontSize="15" FontWeight="Bold" Foreground="#B45309" Margin="0,0,0,4"/>
+                            <TextBlock Text="Restart atau matikan PC ini secara otomatis setiap beberapa hari sekali pada jam tertentu. Selain itu, Darbot otomatis mengingatkan via Telegram jika PC Personal menyala ≥ 2 hari atau PC Server menyala ≥ 14 hari tanpa restart."
+                                       FontSize="12" Foreground="#475569" TextWrapping="Wrap" Margin="0,0,0,12"/>
+
+                            <CheckBox Content="Aktifkan Jadwal Restart / Matikan PC Berkala"
+                                      IsChecked="{Binding AiConfig.PcPowerScheduleEnabled, Mode=TwoWay}"
+                                      FontSize="13" FontWeight="Bold" Foreground="#B45309" Margin="0,0,0,12"/>
+
+                            <Grid Margin="0,0,0,14">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="1.4*"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                                    <TextBlock Text="Aksi (Restart / Shutdown):" FontSize="12" FontWeight="SemiBold" Foreground="#334155" Margin="0,0,0,4"/>
+                                    <TextBox Text="{Binding AiConfig.PcPowerAction, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" ToolTip="Ketik: Restart atau Shutdown"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Margin="4,0,4,0">
+                                    <TextBlock Text="Setiap (Hari):" FontSize="12" FontWeight="SemiBold" Foreground="#334155" Margin="0,0,0,4"/>
+                                    <TextBox Text="{Binding AiConfig.PcPowerIntervalDays, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" ToolTip="Contoh: 7 (seminggu sekali) atau 14"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2" Margin="8,0,0,0">
+                                    <TextBlock Text="Pada Jam (HH:mm):" FontSize="12" FontWeight="SemiBold" Foreground="#334155" Margin="0,0,0,4"/>
+                                    <TextBox Text="{Binding AiConfig.PcPowerTime, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" ToolTip="Format 24 jam, contoh: 03:00"/>
+                                </StackPanel>
+                            </Grid>
+
+                            <StackPanel Orientation="Horizontal">
+                                <Button Content="💾  Simpan Jadwal"
+                                        Command="{Binding SaveSettingsCommand}"
+                                        Background="#059669" Foreground="#FFFFFF"
                                         FontWeight="Bold" FontSize="12.5"
                                         Padding="14,9" BorderThickness="0" Cursor="Hand"/>
                             </StackPanel>

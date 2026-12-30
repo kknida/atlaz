@@ -497,6 +497,7 @@ public partial class AiAgentConfig : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsServerMode))]
     [NotifyPropertyChangedFor(nameof(IsPersonalMode))]
+    [NotifyPropertyChangedFor(nameof(DeviceModeDisplay))]
     private string _deviceMode = "Server";
 
     [ObservableProperty]
@@ -519,6 +520,26 @@ public partial class AiAgentConfig : ObservableObject
 
     [ObservableProperty]
     private bool _runAtWindowsStartup = false;
+
+    [ObservableProperty]
+    private bool _pcPowerScheduleEnabled = false;
+
+    /// <summary>
+    /// "Restart" atau "Shutdown"
+    /// </summary>
+    [ObservableProperty]
+    private string _pcPowerAction = "Restart";
+
+    [ObservableProperty]
+    private int _pcPowerIntervalDays = 7;
+
+    [ObservableProperty]
+    private string _pcPowerTime = "03:00";
+
+    [ObservableProperty]
+    private DateTime _lastPcPowerActionDate = DateTime.MinValue;
+
+    public string DeviceModeDisplay => IsPersonalMode ? "Personal Mode" : "Server Mode";
 
     [ObservableProperty]
     private string _localDbHost = "127.0.0.1";

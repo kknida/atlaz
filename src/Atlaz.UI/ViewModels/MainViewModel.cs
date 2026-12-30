@@ -176,6 +176,7 @@ public partial class MainViewModel : ObservableObject
     private DateTime _lastSapPostingActivity = DateTime.MinValue;
     private DateTime _lastMyInvoiceBackupDate = DateTime.MinValue;
     private DateTime _lastStream10DayCheckDate = DateTime.MinValue;
+    private DateTime _lastUptimeAlertDate = DateTime.MinValue;
     private bool _isRunningBackup = false;
     private bool _isRunningMyInvoiceStreamSync = false;
     private DateTime? _networkDownSince = null;
@@ -1555,14 +1556,15 @@ public partial class MainViewModel : ObservableObject
     private string[][] GetMainTelegramKeyboard() => AiConfig.IsPersonalMode
         ? new[]
         {
-            new[] { "📸 Foto Layar PC", "🛑 Tutup Browser / Media" },
-            new[] { "📋 Daftar Tugas AI", "🖥️ Cek Kesehatan PC" },
-            new[] { "💡 Panduan AI Agent" }
+            new[] { "📸 Foto Layar PC", "📷 Foto Webcam" },
+            new[] { "🖥️ Cek Kesehatan PC", "📋 Daftar Tugas AI" },
+            new[] { "🛑 Tutup Browser / Media", "💡 Panduan AI Agent" },
+            new[] { "🔄 Restart PC Ini", "⏻ Matikan PC Ini" }
         }
         : new[]
         {
             new[] { "📄 Menu MyInvoice", "🌐 Menu Darsana" },
-            new[] { "🖥️ Cek Server / SAP", "⚡ Nyalakan PC" }
+            new[] { "🖥️ Menu Server & AI", "⚡ Kontrol PC (WoL / Power)" }
         };
 
     private static string[][] GetMyInvoiceTelegramKeyboard() => new[]
@@ -1747,8 +1749,8 @@ public partial class MainViewModel : ObservableObject
         // Mapping tombol shortcut keyboard Telegram ke perintah internal
         if (trimmed == "📄 Menu MyInvoice") trimmed = "/menu_myinvoice";
         else if (trimmed == "🌐 Menu Darsana") trimmed = "/menu_darsana";
-        else if (trimmed == "🖥️ Cek Server / SAP") trimmed = "/menu_server";
-        else if (trimmed == "⚡ Nyalakan PC" || trimmed == "⚡ Nyalakan PC (Daftar)") trimmed = "/listpc";
+        else if (trimmed is "🖥️ Cek Server / SAP" or "🖥️ Menu Server & AI") trimmed = "/menu_server";
+        else if (trimmed is "⚡ Nyalakan PC" or "⚡ Nyalakan PC (Daftar)" or "⚡ Kontrol PC (WoL / Power)") trimmed = "/listpc";
         else if (trimmed == "📊 Cek Status") trimmed = "/status";
         else if (trimmed == "🚀 Upload Semua") trimmed = "/sync";
         else if (trimmed == "📑 Upload SAP") trimmed = "/sap";
@@ -1761,10 +1763,13 @@ public partial class MainViewModel : ObservableObject
         else if (trimmed == "💾 Backup MyInvoice") trimmed = "/backup";
         else if (trimmed == "🔑 Ubah Password SAP") trimmed = "/setpasssap";
         else if (trimmed == "📸 Foto Layar PC") trimmed = "/ss";
+        else if (trimmed == "📷 Foto Webcam") trimmed = "/webcam";
         else if (trimmed == "🖥️ Cek Kesehatan PC") trimmed = "/health";
         else if (trimmed == "📋 Daftar Tugas AI") trimmed = "/listtugas";
         else if (trimmed == "🛑 Tutup Browser / Media") trimmed = "/tutupbrowser";
         else if (trimmed == "💡 Panduan AI Agent") trimmed = "/panduanai";
+        else if (trimmed == "🔄 Restart PC Ini") trimmed = "/restart_pc_ini";
+        else if (trimmed == "⏻ Matikan PC Ini") trimmed = "/matikan_pc_ini";
         else if (trimmed == "🔄 Menu Utama" || trimmed == "⬅️ Kembali ke Menu Utama") trimmed = "/menu";
         else if (trimmed.StartsWith("⚡ Nyalakan:", StringComparison.OrdinalIgnoreCase))
         {
@@ -1952,6 +1957,36 @@ public partial class MainViewModel : ObservableObject
                 TelegramConfig,
                 $"⚠️ <b>[KONFIRMASI MATIKAN PC]</b>\nApakah Anda yakin ingin mematikan (Shutdown) komputer:\n• Nama: <b>{System.Net.WebUtility.HtmlEncode(targetDev.Name)}</b>\n• MAC: <code>{System.Net.WebUtility.HtmlEncode(targetDev.MacAddress)}</code>\n\n<i>Klik tombol di bawah atau balas <b>ya</b> untuk mematikan.</i>",
                 kb);
+            return;
+        }
+        else if (cmd is "/restart_pc_ini")
+        {
+            await _telegramService.SendMessageWithKeyboardAsync(
+                TelegramConfig,
+                $"🔄 <b>[RESTART PC]</b>\nPC <code>{System.Net.WebUtility.HtmlEncode(Environment.MachineName)}</code> akan di-restart dalam 5 detik...",
+                GetMainTelegramKeyboard());
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "shutdown",
+                Arguments = "/r /t 5 /f",
+                UseShellExecute = false,
+                CreateNoWindow = true
+            });
+            return;
+        }
+        else if (cmd is "/matikan_pc_ini")
+        {
+            await _telegramService.SendMessageWithKeyboardAsync(
+                TelegramConfig,
+                $"⏻ <b>[MATIKAN PC]</b>\nPC <code>{System.Net.WebUtility.HtmlEncode(Environment.MachineName)}</code> akan dimatikan dalam 5 detik...",
+                GetMainTelegramKeyboard());
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "shutdown",
+                Arguments = "/s /t 5 /f",
+                UseShellExecute = false,
+                CreateNoWindow = true
+            });
             return;
         }
         else if (cmd is "/listpc" or "/pc" or "/list")
@@ -3623,6 +3658,28 @@ public partial class MainViewModel : ObservableObject
                 }
             }
 
+            // 0. Cek Uptime PC (Notif Telegram jika Personal Use >= 2 hari belum mati, atau Server >= 14 hari belum restart)
+            if (TelegramConfig.IsEnabled && _lastUptimeAlertDate.Date != DateTime.Now.Date)
+            {
+                var uptime = TimeSpan.FromMilliseconds(Environment.TickCount64);
+                if (AiConfig.IsPersonalMode && uptime.TotalDays >= 2)
+                {
+                    _lastUptimeAlertDate = DateTime.Now;
+                    await _telegramService.SendMessageWithKeyboardAsync(
+                        TelegramConfig,
+                        $"⏰ <b>[WAKTUNYA DIMATIKAN]</b>\nPC Pribadi <code>{System.Net.WebUtility.HtmlEncode(Environment.MachineName)}</code> sudah menyala selama <b>{(int)uptime.TotalDays} hari {uptime.Hours} jam</b> tanpa mati.\n\n<i>Klik tombol <b>⏻ Matikan PC Ini</b> di bawah atau matikan PC agar tetap awet.</i>",
+                        GetMainTelegramKeyboard());
+                }
+                else if (AiConfig.IsServerMode && uptime.TotalDays >= 14)
+                {
+                    _lastUptimeAlertDate = DateTime.Now;
+                    await _telegramService.SendMessageWithKeyboardAsync(
+                        TelegramConfig,
+                        $"🔄 <b>[WAKTUNYA RESTART]</b>\nPC Server Kantor <code>{System.Net.WebUtility.HtmlEncode(Environment.MachineName)}</code> sudah menyala selama <b>{(int)uptime.TotalDays} hari {uptime.Hours} jam</b> tanpa restart.\n\n<i>Disarankan restart berkala agar performa RAM &amp; SAP tetap optimal.</i>",
+                        GetMainTelegramKeyboard());
+                }
+            }
+
             // Mode Personal Use: lewati seluruh background task Server (Heartbeat Darsana, Auto-Poll MyInvoice, Auto-Close SAP)
             if (AiConfig.IsPersonalMode) return;
 
@@ -4115,6 +4172,46 @@ public partial class MainViewModel : ObservableObject
             task.Executed = true;
             SaveScheduledAiTasks();
             _ = ExecuteAiActionPlanAsync(task.Plan, task.OriginalPrompt);
+        }
+
+        // 0b. Jadwal Restart / Matikan PC Otomatis Berkala (berjalan di Mode Server maupun Mode Personal Use)
+        if (AiConfig.PcPowerScheduleEnabled &&
+            TimeSpan.TryParse(AiConfig.PcPowerTime, out var powerTime))
+        {
+            int intervalDays = Math.Max(1, AiConfig.PcPowerIntervalDays);
+            bool dueByDay = AiConfig.LastPcPowerActionDate == DateTime.MinValue ||
+                            now.Date >= AiConfig.LastPcPowerActionDate.Date.AddDays(intervalDays);
+
+            if (dueByDay && now.Hour == powerTime.Hours && now.Minute == powerTime.Minutes)
+            {
+                AiConfig.LastPcPowerActionDate = now;
+                SaveSettings();
+
+                bool isShutdown = string.Equals(AiConfig.PcPowerAction?.Trim(), "Shutdown", StringComparison.OrdinalIgnoreCase);
+                string flag = isShutdown ? "/s" : "/r";
+                string label = isShutdown ? "SHUTDOWN TERJADWAL" : "RESTART TERJADWAL";
+
+                if (TelegramConfig.IsEnabled)
+                {
+                    _ = _telegramService.SendMessageAsync(
+                        TelegramConfig,
+                        $"{(isShutdown ? "⏻" : "🔄")} <b>[{label}]</b>\nPC: <code>{System.Net.WebUtility.HtmlEncode(Environment.MachineName)}</code>\nJadwal setiap <b>{intervalDays} hari</b> pukul <b>{AiConfig.PcPowerTime} WIB</b>. PC akan {(isShutdown ? "dimatikan" : "di-restart")} dalam 10 detik...",
+                        queueIfOffline: false);
+                }
+
+                try
+                {
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                    {
+                        FileName = "shutdown",
+                        Arguments = $"{flag} /t 10 /f",
+                        UseShellExecute = false,
+                        CreateNoWindow = true
+                    });
+                }
+                catch { }
+                return;
+            }
         }
 
         // Jika Mode Personal Use, jangan jalankan jadwal-jadwal server kantor (SAP, Backup MyInvoice, VerbillReport)
