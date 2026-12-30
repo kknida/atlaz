@@ -55,6 +55,17 @@ public partial class MainWindow : Window
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add("Keluar (Exit Darbot)", null, (_, _) =>
         {
+            if (DataContext is ViewModels.MainViewModel vm && !vm.IsAdminLoggedIn)
+            {
+                RestoreFromTray();
+                System.Windows.MessageBox.Show(
+                    "Silakan Login Admin terlebih dahulu sebelum menutup aplikasi Darbot.",
+                    "Darbot - Akses Dibatasi",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+                return;
+            }
+
             _isRealExit = true;
             Close();
         });

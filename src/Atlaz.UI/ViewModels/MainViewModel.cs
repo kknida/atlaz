@@ -893,6 +893,18 @@ public partial class MainViewModel : ObservableObject
                 if (!sapResult.Success)
                 {
                     sapError = $"Download SAP gagal: {sapResult.Message}";
+                    if (TelegramConfig.IsEnabled)
+                    {
+                        var errPng = CaptureDesktopScreenshotPng();
+                        if (errPng != null && errPng.Length > 0)
+                        {
+                            _ = _telegramService.SendPhotoAsync(
+                                TelegramConfig,
+                                errPng,
+                                $"sap_error_{DateTime.Now:yyyyMMdd_HHmmss}.png",
+                                $"⚠️ <b>[FOTO LAYAR SAAT SAP ERROR]</b>\nPC: <code>{System.Net.WebUtility.HtmlEncode(Environment.MachineName)}</code>\nError: <code>{System.Net.WebUtility.HtmlEncode(sapResult.Message)}</code>");
+                        }
+                    }
                     ExecutionHistory.Insert(0, new ExecutionHistoryItem
                     {
                         Timestamp = DateTime.Now,

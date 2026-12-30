@@ -327,11 +327,13 @@ public class SapGuiAutomationService : ISapAutomationService
                     statusCallback?.Invoke("Sesi SAP sudah dalam posisi login. Melanjutkan langsung ke transaksi...");
                 }
 
-                // 5. Buka Transaksi ZFM001
+                // 5. Buka Transaksi ZFM001 (pastikan tidak ada popup wnd[1] yang menghalangi)
+                HandlePossiblePopups(session, sessionType);
                 statusCallback?.Invoke("Membuka transaksi /nZFM001...");
                 FindAndSetText(session, sessionType, "wnd[0]/tbar[0]/okcd", "/nZFM001");
                 SendVKey(session, sessionType, 0); // Enter
-                Thread.Sleep(1000);
+                Thread.Sleep(1500);
+                HandlePossiblePopups(session, sessionType);
 
                 // 6. Layar Seleksi Pass 1 (Sesuai VBScript)
                 statusCallback?.Invoke($"Mengisi parameter seleksi ZFM001 (FM Area: {fmArea}, Funds Center: {fundsCenterFrom} sd {fundsCenterTo})...");
@@ -355,6 +357,7 @@ public class SapGuiAutomationService : ISapAutomationService
                 }
 
                 // Execute Pass 1 (F8)
+                HandlePossiblePopups(session, sessionType);
                 SendVKey(session, sessionType, 8); // F8
                 Thread.Sleep(1500);
 
@@ -376,6 +379,7 @@ public class SapGuiAutomationService : ISapAutomationService
                 Thread.Sleep(500);
 
                 // Execute F8
+                HandlePossiblePopups(session, sessionType);
                 SendVKey(session, sessionType, 8);
                 Thread.Sleep(2000);
 
